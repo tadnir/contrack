@@ -29,6 +29,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The WhatsApp connector also lists who wrote in each of your groups, from
   the whatsapp-mcp server's cache, and the Connections page ties two contacts
   who wrote in the same group of up to 15 people, as a dotted line.
+- The WhatsApp connector reads every group's members once, then only the
+  groups someone wrote in since the last sync, so contacts who share a group
+  are tied even when they never wrote in it. Only existing contacts are
+  tied, and nobody is created from a group's members.
 - An OpenAI-compatible server, such as an AI gateway, can be set in the
   environment with `OPENAI_COMPATIBLE_BASE_URL` and its key, ID and name. Its
   models are pinned as `custom:<ID>:<model>` in `AI_QUICK_MODEL` and
