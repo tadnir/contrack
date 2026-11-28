@@ -21,6 +21,9 @@ import {
 } from "../utils/AppError.ts";
 import { ACTIVE_CONTACT_SQL } from "./search/ftsIndex.ts";
 import { assertOwnedContact } from "./contactGuard.ts";
+import { ownerSelfAddresses } from "../connectors/selfAddresses.ts";
+import { canonicalEmailAddress } from "../connectors/email/normalize.ts";
+import { normalizePhone } from "../utils/nlp/phone.ts";
 import type {
   Connection,
   Network,
@@ -206,6 +209,10 @@ export const networkService = {
       ).map((c) => [c.id, c]),
     );
 
+    // The owner's own contact card, found by the owner's addresses, is the
+    // person in the middle of the picture and not a contact around them.
+    for (const id of ownContactIds(scope.ownerId)) active.delete(id);
+
     // Connections were made between active contacts, but either may have
     // been merged since: draw it from the contact each stands for.
     const canonical = new Map(
@@ -261,6 +268,7 @@ export const networkService = {
       name: string | null;
       contactIds: string;
     }>;
+    const groups: Network["groups"] = [];
     const groupPairs = new Map<
       string,
       { source: string; target: string; names: string[] }
@@ -275,6 +283,9 @@ export const networkService = {
         continue;
       }
       members.sort();
+      if (members.length >= 2) {
+        groups.push({ id: g.externalId, name: g.name, memberIds: members });
+      }
       for (let i = 0; i < members.length; i++) {
         for (let j = i + 1; j < members.length; j++) {
           const key = `${members[i]}|${members[j]}`;
@@ -343,7 +354,44 @@ export const networkService = {
           listIds: listsByContact.get(c.id) ?? [],
         })),
       edges,
+      groups,
       lists,
     };
   },
 };
+
+/**
+ * The owner's own contact cards: the active contacts with one of the owner's
+ * emails or phones (`ownerSelfAddresses`).
+ */
+function ownContactIds(ownerId: string): Set<string> {
+  const self = ownerSelfAddresses(ownerId);
+  const emails = new Set(self.emails.map((e) => canonicalEmailAddress(e)));
+  const phones = new Set(
+    self.phones.map((p) => normalizePhone(p)).filter(Boolean),
+  );
+  const ids = new Set<string>();
+  if (emails.size > 0) {
+    for (const row of sqlite
+      .prepare(
+        `SELECT e.contactId, e.email FROM contact_emails e
+           JOIN contacts c ON c.id = e.contactId
+          WHERE c.ownerId = ? AND e.email IS NOT NULL`,
+      )
+      .all(ownerId) as Array<{ contactId: string; email: string }>) {
+      if (emails.has(canonicalEmailAddress(row.email))) ids.add(row.contactId);
+    }
+  }
+  if (phones.size > 0) {
+    for (const row of sqlite
+      .prepare(
+        `SELECT p.contactId, p.phone FROM contact_phones p
+           JOIN contacts c ON c.id = p.contactId
+          WHERE c.ownerId = ? AND p.phone IS NOT NULL`,
+      )
+      .all(ownerId) as Array<{ contactId: string; phone: string }>) {
+      if (phones.has(normalizePhone(row.phone))) ids.add(row.contactId);
+    }
+  }
+  return ids;
+}

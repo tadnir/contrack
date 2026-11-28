@@ -100,6 +100,18 @@ const networkSchema = z
   .strictObject({
     nodes: z.array(networkNodeSchema),
     edges: z.array(networkEdgeSchema),
+    /**
+     * The small group chats behind the "group" ties, each with its members
+     * among the contacts on the picture. The page groups people into circles
+     * by them, and names each circle after the chat most of it shares.
+     */
+    groups: z.array(
+      z.strictObject({
+        id: z.string(),
+        name: z.string().nullable(),
+        memberIds: z.array(z.string()),
+      }),
+    ),
     lists: z.array(
       z.strictObject({ id: z.string(), name: z.string(), icon: z.string() }),
     ),

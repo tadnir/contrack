@@ -1,7 +1,11 @@
 /**
- * The Connections page's layout: the person in the middle and each contact
- * on a ring as far out as it is long since they were in touch. It is plain
- * arithmetic, so the same network always lands the same way.
+ * The Connections page's layout. People are grouped into circles, the
+ * groups of contacts more tied to each other than to anyone else (found with
+ * the Louvain method on the ties, weighted by how much each pair shares).
+ * Each circle is named after the group chat most of it shares, drawn as a
+ * disc of its members, and the discs sit around the person in the middle,
+ * the biggest nearest. It is plain arithmetic, so the same network always
+ * lands the same way.
  */
 
 export interface LayoutNode {
@@ -19,105 +23,289 @@ export interface Point {
   y: number;
 }
 
-/** How recently a contact was in touch, nearest first. */
-export const CLOSENESS_BANDS = [
-  { label: "This month", days: 31 },
-  { label: "This year", days: 366 },
-  { label: "Earlier", days: Infinity },
-  { label: "Not yet", days: NaN },
-] as const;
-
-export interface EgoNode extends LayoutNode {
-  name: string;
-  lastContactedAt: string | null;
+export interface LayoutGroup {
+  id: string;
+  name: string | null;
+  memberIds: string[];
 }
 
-/** The band of `CLOSENESS_BANDS` a contact falls in, by its last contact. */
-export function closenessBand(
-  lastContactedAt: string | null,
-  now = Date.now(),
-): number {
-  if (!lastContactedAt) return CLOSENESS_BANDS.length - 1;
-  const at = Date.parse(lastContactedAt);
-  if (!Number.isFinite(at)) return CLOSENESS_BANDS.length - 1;
-  const days = (now - at) / 86_400_000;
-  return CLOSENESS_BANDS.findIndex((band) => days <= band.days);
-}
+/** The fewest people a circle has: smaller bunches are "Loose ties". */
+export const MIN_CIRCLE = 3;
 
-/** The room each contact takes on its ring. */
-const SPACING = 64;
-/** The first ring's radius, and the gap between rings. */
-const FIRST_RING = 150;
-const RING_GAP = 72;
-
-export interface EgoLayout {
-  positions: Map<string, Point>;
-  /** Where each band of `CLOSENESS_BANDS` starts and ends, for its circle. */
-  bands: Array<{ band: number; inner: number; outer: number }>;
+export interface Circle {
+  id: string;
+  /** The group chat most of it shares, or null when none covers it. */
+  name: string | null;
+  kind: "circle" | "loose" | "alone";
+  /** Its members, the most tied first. */
+  memberIds: string[];
 }
 
 /**
- * Places the network around the person, who is at 0,0: each contact on a
- * ring as far out as it is long since they were in touch, so everyone has
- * a place and a line home. Within a band, contacts tied to each other sit
- * side by side (the biggest group of ties first), so their lines stay short.
+ * Splits the network into communities with the Louvain method: each person
+ * moves to the neighbouring community that raises modularity most, then
+ * each community becomes one node, until nothing moves. Visits go in id
+ * order, so the result is the same every time.
  */
-export function egoLayout(
-  nodes: EgoNode[],
-  edges: LayoutEdge[],
-  now = Date.now(),
-): EgoLayout {
-  const ids = new Set(nodes.map((node) => node.id));
-  // Groups of contacts tied to each other (union-find).
-  const parent = new Map(nodes.map((node) => [node.id, node.id]));
-  const root = (id: string): string => {
-    let r = id;
-    while (parent.get(r) !== r) r = parent.get(r)!;
-    parent.set(id, r);
-    return r;
-  };
+export function louvain(ids: string[], edges: LayoutEdge[]): string[][] {
+  // A weighted graph of indices; self-loops hold the weight inside a node.
+  let n = ids.length;
+  let adj: Array<Map<number, number>> = ids.map(() => new Map());
+  const index = new Map(ids.map((id, i) => [id, i]));
   for (const e of edges) {
-    if (!ids.has(e.source) || !ids.has(e.target)) continue;
-    parent.set(root(e.source), root(e.target));
+    const a = index.get(e.source);
+    const b = index.get(e.target);
+    if (a === undefined || b === undefined || a === b) continue;
+    adj[a].set(b, (adj[a].get(b) ?? 0) + e.weight);
+    adj[b].set(a, (adj[b].get(a) ?? 0) + e.weight);
   }
-  const size = new Map<string, number>();
-  for (const node of nodes) {
-    const r = root(node.id);
-    size.set(r, (size.get(r) ?? 0) + 1);
-  }
+  // Which original people each current node stands for.
+  let members: number[][] = ids.map((_, i) => [i]);
+  let total = 0;
+  for (const row of adj) for (const w of row.values()) total += w;
+  if (total === 0) return ids.map((id) => [id]);
+  const m2 = total; // twice the total edge weight
 
-  const byBand = new Map<number, EgoNode[]>();
-  for (const node of nodes) {
-    const band = closenessBand(node.lastContactedAt, now);
-    byBand.set(band, [...(byBand.get(band) ?? []), node]);
-  }
-
-  const positions = new Map<string, Point>();
-  const bands: EgoLayout["bands"] = [];
-  let ring = FIRST_RING;
-  for (let band = 0; band < CLOSENESS_BANDS.length; band++) {
-    const members = byBand.get(band);
-    if (!members?.length) continue;
-    members.sort((a, b) => {
-      const ra = root(a.id);
-      const rb = root(b.id);
-      return (
-        (size.get(rb) ?? 0) - (size.get(ra) ?? 0) ||
-        ra.localeCompare(rb) ||
-        a.name.localeCompare(b.name)
-      );
+  for (let level = 0; level < 20; level++) {
+    const degree = adj.map((row) => {
+      let d = 0;
+      for (const w of row.values()) d += w;
+      return d;
     });
+    const community = Array.from({ length: n }, (_, i) => i);
+    const communityDegree = degree.slice();
+    let moved = false;
+    for (let pass = 0; pass < 50; pass++) {
+      let changed = false;
+      for (let i = 0; i < n; i++) {
+        const own = community[i];
+        // The weight from i to each neighbouring community.
+        const toCommunity = new Map<number, number>();
+        for (const [j, w] of adj[i]) {
+          if (j === i) continue;
+          const c = community[j];
+          toCommunity.set(c, (toCommunity.get(c) ?? 0) + w);
+        }
+        communityDegree[own] -= degree[i];
+        let best = own;
+        let bestGain =
+          (toCommunity.get(own) ?? 0) - (communityDegree[own] * degree[i]) / m2;
+        for (const [c, w] of [...toCommunity].sort((a, b) => a[0] - b[0])) {
+          const gain = w - (communityDegree[c] * degree[i]) / m2;
+          if (gain > bestGain + 1e-12) {
+            bestGain = gain;
+            best = c;
+          }
+        }
+        communityDegree[best] += degree[i];
+        if (best !== own) {
+          community[i] = best;
+          changed = true;
+          moved = true;
+        }
+      }
+      if (!changed) break;
+    }
+    if (!moved) break;
+    // Fold each community into one node.
+    const renumber = new Map<number, number>();
+    for (const c of community) {
+      if (!renumber.has(c)) renumber.set(c, renumber.size);
+    }
+    const next: Array<Map<number, number>> = [...renumber.keys()].map(
+      () => new Map(),
+    );
+    const nextMembers: number[][] = [...renumber.keys()].map(() => []);
+    for (let i = 0; i < n; i++) {
+      const ci = renumber.get(community[i])!;
+      nextMembers[ci].push(...members[i]);
+      for (const [j, w] of adj[i]) {
+        const cj = renumber.get(community[j])!;
+        next[ci].set(cj, (next[ci].get(cj) ?? 0) + w);
+      }
+    }
+    adj = next;
+    members = nextMembers;
+    n = adj.length;
+  }
+  return members.map((list) => list.map((i) => ids[i]).sort());
+}
+
+/**
+ * The circles of a network: its Louvain communities of at least
+ * `MIN_CIRCLE` people, each named after the group chat that holds most of
+ * it; the rest of the people with ties as "loose", and the people with no
+ * tie as "alone".
+ */
+export function findCircles(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+  groups: LayoutGroup[],
+): Circle[] {
+  const ids = nodes.map((n) => n.id).sort();
+  const present = new Set(ids);
+  const kept = edges.filter(
+    (e) => present.has(e.source) && present.has(e.target),
+  );
+  const degree = new Map<string, number>();
+  for (const e of kept) {
+    degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
+    degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
+  }
+  const byTies = (a: string, b: string) =>
+    (degree.get(b) ?? 0) - (degree.get(a) ?? 0) || a.localeCompare(b);
+
+  const tied = ids.filter((id) => degree.has(id));
+  const communities = louvain(tied, kept);
+  const circles: Circle[] = [];
+  const loose: string[] = [];
+  for (const community of communities) {
+    if (community.length < MIN_CIRCLE) {
+      loose.push(...community);
+      continue;
+    }
+    circles.push({
+      id: `circle-${community[0]}`,
+      name: circleName(community, groups),
+      kind: "circle",
+      memberIds: [...community].sort(byTies),
+    });
+  }
+  circles.sort(
+    (a, b) =>
+      b.memberIds.length - a.memberIds.length || a.id.localeCompare(b.id),
+  );
+  if (loose.length > 0) {
+    circles.push({
+      id: "loose",
+      name: null,
+      kind: "loose",
+      memberIds: loose.sort(byTies),
+    });
+  }
+  const alone = ids.filter((id) => !degree.has(id));
+  if (alone.length > 0) {
+    circles.push({ id: "alone", name: null, kind: "alone", memberIds: alone });
+  }
+  return circles;
+}
+
+/**
+ * The name of the group chat that holds the most of a circle's members (at
+ * least two), the one with fewer outsiders on a tie; null when none does.
+ */
+export function circleName(
+  memberIds: string[],
+  groups: LayoutGroup[],
+): string | null {
+  const inside = new Set(memberIds);
+  let best: { name: string; shared: number; outside: number } | null = null;
+  for (const g of groups) {
+    if (!g.name) continue;
+    let shared = 0;
+    for (const id of g.memberIds) if (inside.has(id)) shared++;
+    if (shared < 2) continue;
+    const outside = g.memberIds.length - shared;
+    if (
+      !best ||
+      shared > best.shared ||
+      (shared === best.shared && outside < best.outside)
+    ) {
+      best = { name: g.name, shared, outside };
+    }
+  }
+  return best?.name ?? null;
+}
+
+/** The person's own disc in the middle. */
+const ME_RADIUS = 70;
+/** The room between two discs. */
+const DISC_GAP = 24;
+/** How far apart the members of a disc sit: tied people are bigger dots. */
+const SPACING = { circle: 34, loose: 30, alone: 24 } as const;
+/** The room round a disc's members for its name and theirs. */
+const DISC_PAD = 46;
+/** The rings of people with no tie: the room each takes, and the gap. */
+const RING_SPACING = 40;
+const RING_GAP = 44;
+
+export interface PlacedCircle extends Circle {
+  center: Point;
+  radius: number;
+  /** For the band of people with no tie round the outside: where it starts. */
+  inner?: number;
+}
+
+export interface CircleLayout {
+  positions: Map<string, Point>;
+  circles: PlacedCircle[];
+}
+
+/**
+ * Places each circle's members in a disc, the most tied in the middle on a
+ * sunflower spiral, and packs the discs round the person at 0,0: each disc
+ * goes to the nearest free spot, biggest first, so the large circles are
+ * close and the loose ties further out. The people with no tie make a band
+ * of rings round all of it.
+ */
+export function circleLayout(circles: Circle[]): CircleLayout {
+  const positions = new Map<string, Point>();
+  const placed: PlacedCircle[] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const free = (c: Point, r: number) =>
+    Math.hypot(c.x, c.y) >= ME_RADIUS + r + DISC_GAP &&
+    placed.every(
+      (p) =>
+        Math.hypot(c.x - p.center.x, c.y - p.center.y) >=
+        p.radius + r + DISC_GAP,
+    );
+
+  const rings = circles.filter((c) => c.kind === "alone");
+  for (const circle of circles) {
+    if (circle.kind === "alone") continue;
+    const s = SPACING[circle.kind];
+    const count = circle.memberIds.length;
+    const radius = s * Math.sqrt(count) + DISC_PAD;
+    let center: Point = { x: 0, y: 0 };
+    search: for (let d = ME_RADIUS + radius + DISC_GAP; ; d += 12) {
+      const steps = Math.max(12, Math.ceil((2 * Math.PI * d) / 24));
+      for (let k = 0; k < steps; k++) {
+        const angle = -Math.PI / 2 + (k * 2 * Math.PI) / steps;
+        const c = { x: Math.cos(angle) * d, y: Math.sin(angle) * d };
+        if (free(c, radius)) {
+          center = c;
+          break search;
+        }
+      }
+    }
+    placed.push({ ...circle, center, radius });
+    circle.memberIds.forEach((id, i) => {
+      const r = s * Math.sqrt(i + 0.5);
+      const a = i * golden;
+      positions.set(id, {
+        x: center.x + Math.cos(a) * r,
+        y: center.y + Math.sin(a) * r,
+      });
+    });
+  }
+  // The people with no tie go round the outside, ring after ring, so the
+  // circles stay together in the middle.
+  for (const circle of rings) {
+    let ring = DISC_GAP * 2;
+    for (const p of placed) {
+      ring = Math.max(ring, Math.hypot(p.center.x, p.center.y) + p.radius);
+    }
+    ring = Math.max(ring, ME_RADIUS) + RING_GAP;
     const inner = ring;
     let i = 0;
-    while (i < members.length) {
-      const fits = Math.max(1, Math.floor((2 * Math.PI * ring) / SPACING));
-      const count = Math.min(fits, members.length - i);
-      // A ring that is not full spreads its contacts round the whole circle.
+    while (i < circle.memberIds.length) {
+      const fits = Math.max(1, Math.floor((2 * Math.PI * ring) / RING_SPACING));
+      const count = Math.min(fits, circle.memberIds.length - i);
       const step = (2 * Math.PI) / count;
-      const offset = ((ring / RING_GAP) % 2) * (step / 2);
+      const offset = (Math.round(ring / RING_GAP) % 2) * (step / 2);
       for (let j = 0; j < count; j++) {
         const angle = -Math.PI / 2 + offset + j * step;
-        positions.set(members[i + j].id, {
+        positions.set(circle.memberIds[i + j], {
           x: Math.cos(angle) * ring,
           y: Math.sin(angle) * ring,
         });
@@ -125,11 +313,12 @@ export function egoLayout(
       i += count;
       ring += RING_GAP;
     }
-    bands.push({
-      band,
+    placed.push({
+      ...circle,
+      center: { x: 0, y: 0 },
+      radius: ring - RING_GAP / 2,
       inner: inner - RING_GAP / 2,
-      outer: ring - RING_GAP / 2,
     });
   }
-  return { positions, bands };
+  return { positions, circles: placed };
 }

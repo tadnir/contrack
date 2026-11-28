@@ -1,12 +1,14 @@
 /**
- * Connections: the person's network as a picture, a page of its own. The
- * person is in the middle, and every contact is a dot with a faint line to
- * them, on a ring as far out as it is long since they were in touch.
- * "With ties" keeps only the contacts tied to another. Solid lines are connections the person stated; dashed
- * lines join contacts who share notes, meetings or messages, thicker the
- * more they share; dotted lines join contacts who wrote in the same small
- * group chat. Pointing at a contact lights up its ties, a click opens
- * it, and a drag on the background moves the picture.
+ * Connections: the person's network as a picture, a page of its own. People
+ * are grouped into circles, the bunches of contacts more tied to each other
+ * than to anyone else, each a disc named after the group chat most of it
+ * shares, around the person in the middle. Solid lines are connections the
+ * person stated; dashed lines join contacts who share notes, meetings or
+ * messages, thicker the more they share; dotted lines join contacts in the
+ * same small group chat. A click on a contact lights up its ties and names
+ * it in a card that opens it; a click on the background lets go, and a drag
+ * there moves the picture. Pointing at a contact only names it, so the
+ * picture stays still.
  */
 import React, { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -19,13 +21,15 @@ import { NAMES } from "../../lib/names";
 import { cn } from "../../lib/utils";
 import { fallbackAvatarUrl } from "../../lib/avatar";
 import { usePageTitle } from "../../hooks/usePageTitle";
-import { CLOSENESS_BANDS, egoLayout } from "./networkLayout";
+import { circleLayout, findCircles } from "./networkLayout";
 import { useAuth } from "../../components/auth/AuthGate";
 
 const SIZE = 1000;
 /** The person's own dot, in the middle. */
 const ME_R = 26;
-const PAD = 80;
+const PAD = 40;
+/** How far a pointer may move and still be a click, not a drag. */
+const CLICK_SLOP = 4;
 
 interface View {
   x: number;
@@ -43,9 +47,14 @@ export const ConnectionsPage = () => {
   const [minShared, setMinShared] = useState(1);
   const [who, setWho] = useState<"everyone" | "tied">("everyone");
   const [listId, setListId] = useState("");
-  const [hover, setHover] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<View>(HOME);
-  const drag = useRef<{ x: number; y: number; view: View } | null>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    view: View;
+    moved: boolean;
+  } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const { data, isLoading } = useNetwork(minShared);
 
@@ -63,10 +72,21 @@ export const ConnectionsPage = () => {
     return { nodes: shown.filter((n) => linked.has(n.id)), edges: kept };
   }, [data, listId, who]);
 
-  const { positions, bands } = useMemo(
-    () => egoLayout(nodes, edges),
-    [nodes, edges],
+  const circles = useMemo(
+    () => findCircles(nodes, edges, data?.groups ?? []),
+    [nodes, edges, data],
   );
+  const { positions, circles: discs } = useMemo(
+    () => circleLayout(circles),
+    [circles],
+  );
+  const circleOf = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of discs) {
+      for (const id of c.memberIds) map.set(id, discName(c, discs));
+    }
+    return map;
+  }, [discs]);
 
   // Fit the picture: the layout's extent, with room for the names.
   const box = useMemo(() => {
@@ -75,11 +95,11 @@ export const ConnectionsPage = () => {
     let minY = -ME_R;
     let maxX = ME_R;
     let maxY = ME_R;
-    for (const p of positions.values()) {
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x);
-      maxY = Math.max(maxY, p.y);
+    for (const c of discs) {
+      minX = Math.min(minX, c.center.x - c.radius);
+      minY = Math.min(minY, c.center.y - c.radius);
+      maxX = Math.max(maxX, c.center.x + c.radius);
+      maxY = Math.max(maxY, c.center.y + c.radius);
     }
     if (positions.size === 0)
       return { x: -SIZE / 2, y: -SIZE / 2, w: SIZE, h: SIZE };
@@ -89,7 +109,7 @@ export const ConnectionsPage = () => {
       w: Math.max(maxX - minX, 200) + PAD * 2,
       h: Math.max(maxY - minY, 200) + PAD * 2,
     };
-  }, [positions]);
+  }, [discs, positions]);
 
   const degree = useMemo(() => {
     const d = new Map<string, number>();
@@ -101,14 +121,17 @@ export const ConnectionsPage = () => {
   }, [edges]);
 
   const neighbors = useMemo(() => {
-    if (!hover) return null;
-    const set = new Set([hover]);
+    if (!selected) return null;
+    const set = new Set([selected]);
     for (const e of edges) {
-      if (e.source === hover) set.add(e.target);
-      if (e.target === hover) set.add(e.source);
+      if (e.source === selected) set.add(e.target);
+      if (e.target === selected) set.add(e.source);
     }
     return set;
-  }, [hover, edges]);
+  }, [selected, edges]);
+  const chosen = selected
+    ? (nodes.find((n) => n.id === selected) ?? null)
+    : null;
 
   const w = box.w / view.zoom;
   const h = box.h / view.zoom;
@@ -122,12 +145,18 @@ export const ConnectionsPage = () => {
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest("[data-node]")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { x: e.clientX, y: e.clientY, view };
+    drag.current = { x: e.clientX, y: e.clientY, view, moved: false };
   };
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const start = drag.current;
     const svg = svgRef.current;
     if (!start || !svg) return;
+    if (
+      !start.moved &&
+      Math.hypot(e.clientX - start.x, e.clientY - start.y) < CLICK_SLOP
+    )
+      return;
+    start.moved = true;
     const scale = w / svg.clientWidth;
     setView({
       ...start.view,
@@ -136,6 +165,8 @@ export const ConnectionsPage = () => {
     });
   };
   const onPointerUp = () => {
+    // A click on the background, not a drag, lets go of the contact.
+    if (drag.current && !drag.current.moved) setSelected(null);
     drag.current = null;
   };
 
@@ -219,45 +250,58 @@ export const ConnectionsPage = () => {
                   <circle cx="0.5" cy="0.5" r="0.5" />
                 </clipPath>
               </defs>
-              {/* The bands of closeness, faint, each named at its top. */}
+              {/* Each circle, a faint disc named at its top. */}
               <g aria-hidden="true">
-                {bands.map((b) => (
-                  <g key={b.band}>
-                    <circle
-                      r={b.outer}
-                      fill="none"
-                      className="stroke-outline-variant"
-                      strokeWidth={1}
-                      opacity={0.5}
-                    />
-                    <text
-                      y={-b.outer + 14}
-                      textAnchor="middle"
-                      className="fill-on-surface-variant text-[12px] font-medium"
-                    >
-                      {CLOSENESS_BANDS[b.band].label}
-                    </text>
-                  </g>
-                ))}
-              </g>
-              {/* Every contact's line to the person. */}
-              <g aria-hidden="true">
-                {nodes.map((n) => {
-                  const p = positions.get(n.id);
-                  if (!p) return null;
-                  return (
-                    <line
-                      key={n.id}
-                      x1={0}
-                      y1={0}
-                      x2={p.x}
-                      y2={p.y}
-                      className="stroke-primary"
-                      strokeWidth={1}
-                      opacity={hover === n.id ? 0.6 : hover ? 0.02 : 0.06}
-                    />
-                  );
-                })}
+                {discs.map((c) =>
+                  c.inner !== undefined ? (
+                    <g key={c.id}>
+                      <circle
+                        r={c.inner}
+                        className="fill-none stroke-outline-variant"
+                        strokeWidth={1}
+                        strokeDasharray="4 6"
+                      />
+                      <text
+                        y={-c.inner + 22}
+                        textAnchor="middle"
+                        className="fill-on-surface-variant text-[15px] font-semibold"
+                        paintOrder="stroke"
+                        stroke="var(--color-surface-container-low, white)"
+                        strokeWidth={4}
+                      >
+                        {discName(c, discs)}
+                      </text>
+                    </g>
+                  ) : (
+                    <g key={c.id}>
+                      <circle
+                        cx={c.center.x}
+                        cy={c.center.y}
+                        r={c.radius}
+                        className={
+                          c.kind === "circle"
+                            ? "fill-surface-container stroke-outline-variant"
+                            : "fill-none stroke-outline-variant"
+                        }
+                        strokeWidth={1}
+                        strokeDasharray={
+                          c.kind === "circle" ? undefined : "4 6"
+                        }
+                      />
+                      <text
+                        x={c.center.x}
+                        y={c.center.y - c.radius + 22}
+                        textAnchor="middle"
+                        className="fill-on-surface-variant text-[15px] font-semibold"
+                        paintOrder="stroke"
+                        stroke="var(--color-surface-container-low, white)"
+                        strokeWidth={4}
+                      >
+                        {discName(c, discs)}
+                      </text>
+                    </g>
+                  ),
+                )}
               </g>
               <g>
                 {edges.map((e) => {
@@ -265,10 +309,8 @@ export const ConnectionsPage = () => {
                   const b = positions.get(e.target);
                   if (!a || !b) return null;
                   const lit =
-                    !neighbors ||
-                    (neighbors.has(e.source) &&
-                      neighbors.has(e.target) &&
-                      (e.source === hover || e.target === hover));
+                    neighbors !== null &&
+                    (e.source === selected || e.target === selected);
                   return (
                     <line
                       key={e.id}
@@ -282,7 +324,6 @@ export const ConnectionsPage = () => {
                           : e.kind === "group"
                             ? "stroke-info"
                             : "stroke-on-surface-variant",
-                        "transition-opacity",
                       )}
                       strokeWidth={
                         e.kind === "connection"
@@ -296,7 +337,8 @@ export const ConnectionsPage = () => {
                             ? "2 4"
                             : undefined
                       }
-                      opacity={lit ? 0.7 : 0.08}
+                      // Faint until a contact is chosen, then only its own.
+                      opacity={lit ? 0.8 : neighbors ? 0.03 : 0.12}
                     >
                       <title>{e.label}</title>
                     </line>
@@ -311,27 +353,31 @@ export const ConnectionsPage = () => {
                   // Someone with no tie yet is a smaller, quieter dot.
                   const r = ties === 0 ? 9 : 14 + Math.min(10, ties * 1.5);
                   const dim = neighbors && !neighbors.has(n.id);
+                  const open = () => navigate(`/contact/${n.id}`);
                   return (
                     <g
                       key={n.id}
                       data-node
                       transform={`translate(${p.x} ${p.y})`}
                       opacity={dim ? 0.2 : 1}
-                      className="cursor-pointer transition-opacity focus:outline-none"
+                      className="cursor-pointer focus:outline-none"
                       tabIndex={0}
-                      role="link"
+                      role="button"
+                      aria-pressed={selected === n.id}
                       aria-label={n.name}
-                      onPointerEnter={() => setHover(n.id)}
-                      onPointerLeave={() => setHover(null)}
-                      onFocus={() => setHover(n.id)}
-                      onBlur={() => setHover(null)}
-                      onClick={() => navigate(`/contact/${n.id}`)}
+                      onClick={() =>
+                        setSelected((s) => (s === n.id ? null : n.id))
+                      }
+                      onDoubleClick={open}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") navigate(`/contact/${n.id}`);
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelected((s) => (s === n.id ? null : n.id));
+                        }
                       }}
                     >
                       <circle
-                        r={r + 2.5}
+                        r={r + (selected === n.id ? 5 : 2.5)}
                         className={n.themeColor ? undefined : "fill-primary"}
                         fill={n.themeColor ?? undefined}
                       />
@@ -386,6 +432,40 @@ export const ConnectionsPage = () => {
                 </text>
               </g>
             </svg>
+            {chosen && (
+              <div
+                className="absolute left-3 top-3 max-w-xs rounded-xl bg-surface p-3 shadow-md flex flex-col gap-1"
+                role="region"
+                aria-label="Chosen contact"
+              >
+                <p className="text-sm font-semibold text-on-surface">
+                  {chosen.name}
+                </p>
+                <p className="text-xs text-on-surface-variant">
+                  {circleOf.get(chosen.id)}
+                  {" · "}
+                  {(degree.get(chosen.id) ?? 0) === 1
+                    ? "1 tie"
+                    : `${degree.get(chosen.id) ?? 0} ties`}
+                </p>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => navigate(`/contact/${chosen.id}`)}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSelected(null)}
+                  >
+                    Let go
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="absolute right-3 bottom-3 flex flex-col gap-1">
               <button
                 type="button"
@@ -423,26 +503,6 @@ export const ConnectionsPage = () => {
                     className="stroke-primary"
                     strokeWidth={2.5}
                   />
-                  <g aria-label={myName}>
-                    <circle r={ME_R} className="fill-primary" />
-                    <text
-                      y={6}
-                      textAnchor="middle"
-                      className="fill-on-primary text-[18px] font-bold"
-                    >
-                      {myName.trim().charAt(0).toUpperCase()}
-                    </text>
-                    <text
-                      y={ME_R + 18}
-                      textAnchor="middle"
-                      className="fill-on-surface text-[13px] font-semibold"
-                      paintOrder="stroke"
-                      stroke="var(--color-surface-container-low, white)"
-                      strokeWidth={4}
-                    >
-                      You
-                    </text>
-                  </g>
                 </svg>
                 Connection
               </span>
@@ -457,26 +517,6 @@ export const ConnectionsPage = () => {
                     strokeWidth={2}
                     strokeDasharray="6 5"
                   />
-                  <g aria-label={myName}>
-                    <circle r={ME_R} className="fill-primary" />
-                    <text
-                      y={6}
-                      textAnchor="middle"
-                      className="fill-on-primary text-[18px] font-bold"
-                    >
-                      {myName.trim().charAt(0).toUpperCase()}
-                    </text>
-                    <text
-                      y={ME_R + 18}
-                      textAnchor="middle"
-                      className="fill-on-surface text-[13px] font-semibold"
-                      paintOrder="stroke"
-                      stroke="var(--color-surface-container-low, white)"
-                      strokeWidth={4}
-                    >
-                      You
-                    </text>
-                  </g>
                 </svg>
                 Shared notes
               </span>
@@ -491,26 +531,6 @@ export const ConnectionsPage = () => {
                     strokeWidth={2}
                     strokeDasharray="2 4"
                   />
-                  <g aria-label={myName}>
-                    <circle r={ME_R} className="fill-primary" />
-                    <text
-                      y={6}
-                      textAnchor="middle"
-                      className="fill-on-primary text-[18px] font-bold"
-                    >
-                      {myName.trim().charAt(0).toUpperCase()}
-                    </text>
-                    <text
-                      y={ME_R + 18}
-                      textAnchor="middle"
-                      className="fill-on-surface text-[13px] font-semibold"
-                      paintOrder="stroke"
-                      stroke="var(--color-surface-container-low, white)"
-                      strokeWidth={4}
-                    >
-                      You
-                    </text>
-                  </g>
                 </svg>
                 Same group chat
               </span>
@@ -521,3 +541,15 @@ export const ConnectionsPage = () => {
     </div>
   );
 };
+
+/** A circle's name: its group chat's, else a plain one by its kind. */
+function discName(
+  circle: { id: string; name: string | null; kind: string },
+  all: Array<{ id: string; kind: string }>,
+): string {
+  if (circle.kind === "loose") return "Loose ties";
+  if (circle.kind === "alone") return "No ties yet";
+  if (circle.name) return circle.name;
+  const unnamed = all.filter((c) => c.kind === "circle");
+  return `Circle ${unnamed.findIndex((c) => c.id === circle.id) + 1}`;
+}

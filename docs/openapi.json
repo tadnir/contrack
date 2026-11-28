@@ -5565,6 +5565,19 @@
             "type": "array",
             "items": { "$ref": "#/components/schemas/NetworkEdge" }
           },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": ["string", "null"] },
+                "memberIds": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["id", "name", "memberIds"],
+              "additionalProperties": false
+            }
+          },
           "lists": {
             "type": "array",
             "items": {
@@ -5579,7 +5592,7 @@
             }
           }
         },
-        "required": ["nodes", "edges", "lists"],
+        "required": ["nodes", "edges", "groups", "lists"],
         "additionalProperties": false
       },
       "NetworkEdge": {
