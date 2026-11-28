@@ -220,4 +220,39 @@ describe("the network", () => {
     expect(net.edges).toHaveLength(1);
     expect(net.edges[0].kind).toBe("group");
   });
+
+  it("lists each small group with its contacts, for the page's circles", () => {
+    const a = addContact("Ana");
+    const b = addContact("Ben");
+    const c = addContact("Cal");
+    addGroup("Climbing", 6, [a, b]);
+    addGroup("Alone in it", 3, [c]);
+    addGroup("Building", 200, [a, c]);
+
+    const net = networkService.getNetwork(scope, 1);
+    expect(net.groups).toEqual([
+      { id: expect.any(String), name: "Climbing", memberIds: [a, b].sort() },
+    ]);
+  });
+
+  it("leaves out the owner's own contact card, found by the owner's email", () => {
+    const me = addContact("Me Myself");
+    const b = addContact("Ben");
+    const c = addContact("Cal");
+    sqlite
+      .prepare("UPDATE users SET email = ? WHERE id = ?")
+      .run("owner@example.com", owner);
+    sqlite
+      .prepare(
+        "INSERT INTO contact_emails (id, contactId, email) VALUES (?, ?, ?)",
+      )
+      // Another spelling of the same mailbox is still the owner.
+      .run(`e-net-${++n}`, me, "Owner@Example.com");
+    addGroup("Climbing", 6, [me, b, c]);
+
+    const net = networkService.getNetwork(scope, 1);
+    expect(net.nodes.map((x) => x.name)).toEqual(["Ben", "Cal"]);
+    expect(net.edges).toHaveLength(1);
+    expect(net.groups[0].memberIds).toEqual([b, c].sort());
+  });
 });

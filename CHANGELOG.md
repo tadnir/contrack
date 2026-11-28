@@ -54,6 +54,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Connections page groups people into circles, the bunches of contacts
+  more tied to each other than to anyone else, each a disc named after the
+  group chat most of it shares. Loose ties and people with none have discs
+  of their own. A click on a contact lights up its ties and shows a card to
+  open it; pointing at one only names it, so the picture stays still.
+- The Connections page leaves out your own contact card, found by your
+  account's email and the addresses your connectors sign in to, since you
+  are the person in the middle.
+
 - Connections is a page of its own at `/connections`, no longer under Pulse,
   so it has no "back to Pulse" link. The old `/pulse/connections` address
   takes you there.

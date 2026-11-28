@@ -26,6 +26,7 @@ import type {
 import { getAdapter } from "./registry.ts";
 import { ConnectorAuthError, ConnectorUnavailableError } from "./errors.ts";
 import { buildContactMatcher } from "./matching.ts";
+import { connectorSelfEmails, ownerSelfAddresses } from "./selfAddresses.ts";
 import { ingestStream } from "./ingest.ts";
 import { canonicalEmailAddress, isAutomatedSender } from "./email/normalize.ts";
 import type { SyncContext, SyncEvent } from "./types.ts";
@@ -724,46 +725,13 @@ export async function runNow(
     }
   }
 
-  // Resolve selfAddresses (owner email and any aliases configured)
-  const userRow = sqlite
-    .prepare(`SELECT email FROM users WHERE id = ?`)
-    .get(scope.ownerId) as { email: string } | undefined;
-
-  const selfEmails: string[] = [];
-  if (userRow?.email) {
-    selfEmails.push(userRow.email);
-  }
-  selfEmails.push(...connectorSelfEmails(connector.kind, config, secret));
-  // The addresses the owner's other connectors sign in to are the owner too:
-  // with two Google accounts, each one's mail to the other was a stranger.
-  for (const other of sqlite
-    .prepare(
-      `SELECT kind, config, secret FROM connectors WHERE ownerId = ? AND id != ?`,
-    )
-    .all(scope.ownerId, connector.id) as Array<{
-    kind: string;
-    config: string | null;
-    secret: string | null;
-  }>) {
-    try {
-      selfEmails.push(
-        ...connectorSelfEmails(
-          other.kind,
-          other.config ? JSON.parse(other.config) : {},
-          other.secret ? JSON.parse(secretBox.open(other.secret)) : null,
-        ),
-      );
-    } catch {
-      // A connector whose secret the key no longer opens names no address.
-    }
-  }
-
-  const selfPhones: string[] = [];
-  if (Array.isArray(config.selfPhones)) {
-    for (const ph of config.selfPhones) {
-      if (typeof ph === "string") selfPhones.push(ph);
-    }
-  }
+  // The owner's own addresses, which are never a contact or a stranger.
+  const self = ownerSelfAddresses(scope.ownerId, {
+    connector: { kind: connector.kind, config, secret },
+    exceptConnectorId: connector.id,
+  });
+  const selfEmails = self.emails;
+  const selfPhones = self.phones;
 
   // Calculate since
   let cursor: unknown = null;
@@ -1140,37 +1108,6 @@ export function listRuns(
 function reauthMessage(kind: string, message: string): string {
   if (kind !== "google" || !/invalid_grant/i.test(message)) return message;
   return `${message}. Google ends the sign-ins of an app in Testing after 7 days: publish the app under Google Auth platform, Audience, then reconnect`;
-}
-
-/**
- * The owner's addresses a connector knows: the mailbox it signs in to
- * (`secret.email`, Google's account, or a `username` that is an address, the
- * IMAP mailbox), its aliases and its `selfEmails`. Ingest matched only the
- * sign-in email of the Contrack account, so the connected mailbox itself
- * counted as a stranger whenever it differed.
- */
-function connectorSelfEmails(
-  kind: string,
-  config: Record<string, unknown>,
-  secret: unknown,
-): string[] {
-  const out: string[] = [];
-  const email = (secret as { email?: unknown } | null)?.email;
-  if (typeof email === "string") out.push(email);
-  // Only a mailbox's sign-in is the owner. A CardDAV username can be a family
-  // member's account, who is a contact.
-  if (
-    kind === "imap" &&
-    typeof config.username === "string" &&
-    config.username.includes("@")
-  ) {
-    out.push(config.username);
-  }
-  for (const list of [config.aliases, config.selfEmails]) {
-    if (!Array.isArray(list)) continue;
-    for (const em of list) if (typeof em === "string") out.push(em);
-  }
-  return out;
 }
 
 /**
