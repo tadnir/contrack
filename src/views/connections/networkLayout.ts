@@ -255,6 +255,8 @@ export interface PlacedCircle extends Circle {
   radius: number;
   /** For the band of people with no tie round the outside: where it starts. */
   inner?: number;
+  /** The band's width over its height: it is an ellipse, as the page is. */
+  aspect?: number;
 }
 
 export interface CircleLayout {
@@ -268,8 +270,13 @@ export interface CircleLayout {
  * goes to the nearest free spot, biggest first, so the large circles are
  * close and the loose ties further out. The people with no tie make a band
  * of rings round all of it.
+ *
+ * `aspect` is the page's width over its height: the search for a free spot
+ * walks ellipses that wide, and the band is one, so a wide page is filled
+ * side to side rather than left with a round picture in its middle.
  */
-export function circleLayout(circles: Circle[]): CircleLayout {
+export function circleLayout(circles: Circle[], aspect = 1): CircleLayout {
+  const stretch = Math.min(3, Math.max(1, aspect));
   const positions = new Map<string, Point>();
   const placed: PlacedCircle[] = [];
   const golden = Math.PI * (3 - Math.sqrt(5));
@@ -289,10 +296,13 @@ export function circleLayout(circles: Circle[]): CircleLayout {
     const radius = s * Math.sqrt(count) + DISC_PAD;
     let center: Point = { x: 0, y: 0 };
     search: for (let d = ME_RADIUS + radius + DISC_GAP; ; d += 12) {
-      const steps = Math.max(12, Math.ceil((2 * Math.PI * d) / 24));
+      const steps = Math.max(12, Math.ceil((2 * Math.PI * d * stretch) / 24));
       for (let k = 0; k < steps; k++) {
         const angle = -Math.PI / 2 + (k * 2 * Math.PI) / steps;
-        const c = { x: Math.cos(angle) * d, y: Math.sin(angle) * d };
+        const c = {
+          x: Math.cos(angle) * d * stretch,
+          y: Math.sin(angle) * d,
+        };
         if (free(c, radius)) {
           center = c;
           break search;
@@ -312,23 +322,35 @@ export function circleLayout(circles: Circle[]): CircleLayout {
   // The people with no tie go round the outside, ring after ring, so the
   // circles stay together in the middle.
   for (const circle of rings) {
+    // The smallest ellipse of this shape that holds every disc.
     let ring = DISC_GAP * 2;
     for (const p of placed) {
-      ring = Math.max(ring, Math.hypot(p.center.x, p.center.y) + p.radius);
+      ring = Math.max(
+        ring,
+        Math.hypot(
+          (Math.abs(p.center.x) + p.radius) / stretch,
+          Math.abs(p.center.y) + p.radius,
+        ),
+      );
     }
     ring = Math.max(ring, ME_RADIUS) + RING_GAP;
     const inner = ring;
     let i = 0;
     while (i < circle.memberIds.length) {
-      const fits = Math.max(1, Math.floor((2 * Math.PI * ring) / RING_SPACING));
+      // An ellipse's perimeter, near enough (Ramanujan).
+      const a = ring * stretch;
+      const b = ring;
+      const around =
+        Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
+      const fits = Math.max(1, Math.floor(around / RING_SPACING));
       const count = Math.min(fits, circle.memberIds.length - i);
       const step = (2 * Math.PI) / count;
       const offset = (Math.round(ring / RING_GAP) % 2) * (step / 2);
       for (let j = 0; j < count; j++) {
         const angle = -Math.PI / 2 + offset + j * step;
         positions.set(circle.memberIds[i + j], {
-          x: Math.cos(angle) * ring,
-          y: Math.sin(angle) * ring,
+          x: Math.cos(angle) * a,
+          y: Math.sin(angle) * b,
         });
       }
       i += count;
@@ -339,6 +361,7 @@ export function circleLayout(circles: Circle[]): CircleLayout {
       center: { x: 0, y: 0 },
       radius: ring - RING_GAP / 2,
       inner: inner - RING_GAP / 2,
+      aspect: stretch,
     });
   }
   return { positions, circles: placed };

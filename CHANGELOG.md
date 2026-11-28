@@ -54,6 +54,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Connections page spans the whole window, as the map does. A floating
+  panel finds people by name, company or tag and holds the filters; an
+  insights panel on the right lists the circles, the top tags and the people,
+  each a way to light up part of the picture; and the zoom buttons sit at the
+  bottom right. Each circle has its own colour, the picture stretches to fill
+  a wide window, the wheel zooms round the pointer, and a chosen contact's
+  card lists its closest ties.
 - The Connections page groups people into circles, the bunches of contacts
   more tied to each other than to anyone else, each a disc named after the
   group chat most of it shares. A label that at least a third of a circle
