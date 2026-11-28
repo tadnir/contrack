@@ -1,5 +1,5 @@
 /**
- * The app's three lazy pages (Map, Pulse and Ask), and their warm-up. A plain
+ * The app's lazy pages (Map, Pulse, Ask and Connections), and their warm-up. A plain
  * `React.lazy` page suspends on its first render, and React holds a new
  * fallback for 300 ms, so even a 5 ms chunk flashes a skeleton.
  *
@@ -30,10 +30,17 @@ export const askPage = preloadable(() =>
   import("./SearchView").then((m) => ({ default: m.SearchView })),
 );
 
+export const connectionsPage = preloadable(() =>
+  import("./connections/ConnectionsPage").then((m) => ({
+    default: m.ConnectionsPage,
+  })),
+);
+
 /** The idle warm-up's order: fast everyday pages first, then the 1 MB map bundle. */
 const WARM_ORDER: readonly Preloadable<object>[] = [
   pulsePage,
   askPage,
+  connectionsPage,
   mapPage,
 ];
 
@@ -42,6 +49,7 @@ export function pageAt(path: string): Preloadable<object> | null {
   if (path.startsWith("/map")) return mapPage;
   if (path.startsWith("/pulse")) return pulsePage;
   if (path.startsWith("/search")) return askPage;
+  if (path.startsWith("/connections")) return connectionsPage;
   return null;
 }
 

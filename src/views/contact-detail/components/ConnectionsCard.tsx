@@ -90,7 +90,7 @@ export const ConnectionsCard = ({ contactId }: { contactId: string }) => {
         <h2 className={SECTION_HEADING}>Connections</h2>
         {!adding && (
           <div className="flex items-center gap-1">
-            <Link to="/pulse/connections" className={BTN_QUIET}>
+            <Link to="/connections" className={BTN_QUIET}>
               Network
             </Link>
             <button

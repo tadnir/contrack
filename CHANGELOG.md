@@ -28,7 +28,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only, never message text.
 - The WhatsApp connector also lists who wrote in each of your groups, from
   the whatsapp-mcp server's cache, and the Connections page ties two contacts
-  who wrote in the same group of up to 15 people, as a dotted line.
+  who wrote in the same group of up to 30 people, as a dotted line.
 - An OpenAI-compatible server, such as an AI gateway, can be set in the
   environment with `OPENAI_COMPATIBLE_BASE_URL` and its key, ID and name. Its
   models are pinned as `custom:<ID>:<model>` in `AI_QUICK_MODEL` and
@@ -49,6 +49,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those contacts got a drawn avatar without a word.
 
 ### Changed
+
+- Connections is a page of its own at `/connections`, no longer under Pulse,
+  so it has no "back to Pulse" link. The old `/pulse/connections` address
+  takes you there.
+- The Connections page shows every contact around you. You are in the
+  middle, each contact has a faint line to you, and each sits on a ring as
+  far out as it is long since you were in touch: this month, this year,
+  earlier, or not yet. Contacts tied to each other sit side by side. "With
+  ties" shows only the people with a tie, and the legend names the
+  group-chat line. A group chat of up to 30 people now ties its members, up
+  from 15.
 
 - A new contact gets a random id, so its URL no longer holds the name. A
   contact added before keeps its id, and the server log writes that id

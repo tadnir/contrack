@@ -110,7 +110,7 @@ describe("connections", () => {
 });
 
 describe("the network", () => {
-  it("ties contacts who share meetings, counting each meeting once", () => {
+  it("ties contacts who share meetings, counting each meeting once, and lists everyone", () => {
     const a = addContact("Ana");
     const b = addContact("Ben");
     const c = addContact("Cal");
@@ -119,7 +119,13 @@ describe("the network", () => {
     addMeeting(b, [a]);
 
     const net = networkService.getNetwork(scope, 1);
-    expect(net.nodes.map((x) => x.name)).toEqual(["Ana", "Ben", "Cal"]);
+    // Loner has no tie and is still a node: the page draws everyone.
+    expect(net.nodes.map((x) => x.name)).toEqual([
+      "Ana",
+      "Ben",
+      "Cal",
+      "Loner",
+    ]);
     const weights = Object.fromEntries(
       net.edges.map((e) => [[e.source, e.target].sort().join("+"), e.weight]),
     );
@@ -131,7 +137,12 @@ describe("the network", () => {
 
     const strong = networkService.getNetwork(scope, 2);
     expect(strong.edges).toHaveLength(1);
-    expect(strong.nodes.map((x) => x.name)).toEqual(["Ana", "Ben"]);
+    expect(strong.nodes.map((x) => x.name)).toEqual([
+      "Ana",
+      "Ben",
+      "Cal",
+      "Loner",
+    ]);
   });
 
   it("draws a merged contact's ties on the contact it was merged into", () => {
@@ -165,7 +176,7 @@ describe("the network", () => {
     addGroup("Building", 200, [c, d]);
 
     const net = networkService.getNetwork(scope, 1);
-    expect(net.nodes.map((x) => x.name)).toEqual(["Ana", "Ben", "Cal"]);
+    expect(net.nodes.map((x) => x.name)).toEqual(["Ana", "Ben", "Cal", "Dov"]);
     const byPair = Object.fromEntries(
       net.edges.map((e) => [
         [e.source, e.target].sort().join("+"),

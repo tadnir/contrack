@@ -71,6 +71,8 @@ const networkNodeSchema = z
     company: z.string().nullable(),
     /** The relationship score, 0 to 100. */
     score: z.number().nullable(),
+    /** When the person last heard from or met this contact, if ever. */
+    lastContactedAt: z.string().nullable(),
     /** The ids of the lists the contact is in. */
     listIds: z.array(z.string()),
   })
@@ -132,7 +134,7 @@ export const networkRoutes = {
     method: "GET",
     path: "/api/network",
     summary:
-      "Every contact with a tie to another, the stated connections, and the contacts who share notes",
+      "Every active contact, the stated connections, and the contacts who share notes or a small group chat",
     query: networkQuerySchema,
     response: networkSchema,
   }),
