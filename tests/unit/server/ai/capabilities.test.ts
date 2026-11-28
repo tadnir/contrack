@@ -65,6 +65,11 @@ const ENV_KEYS = [
   "AI_QUICK_MODEL",
   "AI_DEEP_MODEL",
   "AI_RESEARCH_MODEL",
+  "OPENAI_COMPATIBLE_BASE_URL",
+  "OPENAI_COMPATIBLE_API_KEY",
+  "OPENAI_COMPATIBLE_ID",
+  "OPENAI_COMPATIBLE_NAME",
+  "OPENAI_COMPATIBLE_REASONING_EFFORT",
 ];
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -364,5 +369,64 @@ describe("embeddings capability", () => {
       await import("../../../../server/ai/embeddings.ts");
     expect(resolveEmbeddings().model).toBe("gemini-embedding-2");
     delete process.env.AI_EMBEDDINGS_MODEL;
+  });
+});
+
+describe("an OpenAI-compatible endpoint set in the environment", () => {
+  it("is a custom endpoint the settings cannot edit", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://sun-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_API_KEY = "sk-sun-test";
+    process.env.OPENAI_COMPATIBLE_ID = "sun";
+    process.env.OPENAI_COMPATIBLE_NAME = "Sun AI Gateway";
+    expect(getProviderConfigs()).toEqual([
+      {
+        id: "custom:sun",
+        kind: "openai-compatible",
+        label: "Sun AI Gateway",
+        apiKey: "sk-sun-test",
+        baseUrl: "http://sun-gateway:4000/v1",
+        source: "env",
+      },
+    ]);
+  });
+
+  it("carries its reasoning effort", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://sun-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_REASONING_EFFORT = "none";
+    expect(getProviderConfigs()[0]).toMatchObject({ reasoningEffort: "none" });
+  });
+
+  it("takes the place of a saved endpoint with the same id", () => {
+    connectOllama();
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://gw:4000/v1";
+    process.env.OPENAI_COMPATIBLE_ID = "homelab";
+    const configs = getProviderConfigs();
+    expect(configs).toHaveLength(1);
+    expect(configs[0]).toMatchObject({
+      id: "custom:homelab",
+      baseUrl: "http://gw:4000/v1",
+      source: "env",
+    });
+  });
+
+  it("is left out without an http(s) base URL, and its id defaults to env", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "sun-gateway:4000";
+    expect(getProviderConfigs()).toEqual([]);
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "https://gw.example.com/v1";
+    expect(getProviderConfigs()[0].id).toBe("custom:env");
+  });
+
+  it("runs a model pinned in AI_QUICK_MODEL and AI_DEEP_MODEL by its id", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://sun-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_ID = "sun";
+    process.env.AI_QUICK_MODEL = "custom:sun:ninerouter/cx/gpt-6-luna";
+    process.env.AI_DEEP_MODEL = "custom:sun:ninerouter/cx/gpt-6-luna";
+    for (const capability of ["quick", "deep"] as const) {
+      expect(resolveCapability(capability)).toMatchObject({
+        providerId: "custom:sun",
+        model: "ninerouter/cx/gpt-6-luna",
+        source: "env",
+      });
+    }
   });
 });

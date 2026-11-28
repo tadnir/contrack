@@ -29,6 +29,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The WhatsApp connector also lists who wrote in each of your groups, from
   the whatsapp-mcp server's cache, and the Connections page ties two contacts
   who wrote in the same group of up to 15 people, as a dotted line.
+- An OpenAI-compatible server, such as an AI gateway, can be set in the
+  environment with `OPENAI_COMPATIBLE_BASE_URL` and its key, ID and name. Its
+  models are pinned as `custom:<ID>:<model>` in `AI_QUICK_MODEL` and
+  `AI_DEEP_MODEL`.
 - The Connections page has its own link in the side rail and on the Network
   list, besides Pulse's More menu.
 - Connections: say how two contacts know each other, such as "sister" or
