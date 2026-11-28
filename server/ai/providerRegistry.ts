@@ -27,6 +27,8 @@ export interface ProviderConfig {
   apiKey?: string;
   /** Only for openai-compatible providers. */
   baseUrl?: string;
+  /** Only for the environment's endpoint: sent as `reasoning_effort`. */
+  reasoningEffort?: string;
   /** Env-sourced keys are read-only in the UI; settings-sourced are editable. */
   source: "env" | "settings";
 }
@@ -68,7 +70,47 @@ const BUILT_IN: {
  * GEMINI_API_KEY, or undefined for a custom endpoint.
  */
 export function providerEnvVariable(providerId: string): string | undefined {
+  const env = envEndpoint();
+  if (env && providerId === `custom:${env.id}`)
+    return ENV_ENDPOINT_VARS.baseUrl;
   return BUILT_IN.find((builtIn) => builtIn.id === providerId)?.envVar;
+}
+
+/** The variables of the OpenAI-compatible endpoint set in the environment. */
+export const ENV_ENDPOINT_VARS = {
+  baseUrl: "OPENAI_COMPATIBLE_BASE_URL",
+  apiKey: "OPENAI_COMPATIBLE_API_KEY",
+  id: "OPENAI_COMPATIBLE_ID",
+  name: "OPENAI_COMPATIBLE_NAME",
+  reasoningEffort: "OPENAI_COMPATIBLE_REASONING_EFFORT",
+} as const;
+
+/**
+ * The OpenAI-compatible endpoint set in the environment, such as an AI
+ * gateway, or null. It is one more custom endpoint, `custom:<id>`, that the
+ * settings cannot edit: the variables hold it. Its id defaults to "env".
+ */
+export function envEndpoint(): {
+  id: string;
+  label: string;
+  baseUrl: string;
+  apiKey?: string;
+  reasoningEffort?: string;
+} | null {
+  const baseUrl = process.env[ENV_ENDPOINT_VARS.baseUrl]?.trim();
+  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) return null;
+  const rawId = process.env[ENV_ENDPOINT_VARS.id]?.trim() || "env";
+  const id = /^[a-z0-9-]+$/i.test(rawId) ? rawId.toLowerCase() : "env";
+  const apiKey = process.env[ENV_ENDPOINT_VARS.apiKey]?.trim();
+  const reasoningEffort =
+    process.env[ENV_ENDPOINT_VARS.reasoningEffort]?.trim() || undefined;
+  return {
+    id,
+    label: process.env[ENV_ENDPOINT_VARS.name]?.trim() || id,
+    baseUrl,
+    ...(apiKey ? { apiKey } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+  };
 }
 
 /** Instance cache, keyed by a config fingerprint so key edits take effect. */
@@ -78,7 +120,7 @@ const instances = new Map<
 >();
 
 function fingerprint(config: ProviderConfig): string {
-  return `${config.kind}|${config.baseUrl ?? ""}|${config.apiKey ?? ""}`;
+  return `${config.kind}|${config.baseUrl ?? ""}|${config.apiKey ?? ""}|${config.reasoningEffort ?? ""}`;
 }
 
 /** "dummy_key" is Gemini's sentinel for "no key configured". */
@@ -165,6 +207,24 @@ export function getProviderConfigs(): ProviderConfig[] {
     });
   }
 
+  // The environment's endpoint wins over a saved one with the same id, like
+  // an env key over a saved key.
+  const env = envEndpoint();
+  if (env) {
+    const id = `custom:${env.id}`;
+    const saved = configs.findIndex((c) => c.id === id);
+    if (saved >= 0) configs.splice(saved, 1);
+    configs.push({
+      id,
+      kind: "openai-compatible",
+      label: env.label,
+      apiKey: env.apiKey,
+      baseUrl: env.baseUrl,
+      ...(env.reasoningEffort ? { reasoningEffort: env.reasoningEffort } : {}),
+      source: "env",
+    });
+  }
+
   return configs;
 }
 
@@ -199,6 +259,7 @@ function instantiate(config: ProviderConfig): AIProvider {
         baseUrl: config.baseUrl ?? "",
         apiKey: config.apiKey,
         label: config.label,
+        reasoningEffort: config.reasoningEffort,
       });
   }
 }

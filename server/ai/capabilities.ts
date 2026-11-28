@@ -150,6 +150,11 @@ export function parseEnvOverride(
 ): { providerId: string; model: string } | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
+  // A custom endpoint's id has a colon of its own: "custom:<slug>:model".
+  const custom = /^(custom:[^:]+):(.+)$/.exec(trimmed);
+  if (custom && getProviderConfigs().some((c) => c.id === custom[1])) {
+    return { providerId: custom[1], model: custom[2] };
+  }
   const idx = trimmed.indexOf(":");
   // Guard against URLs / colons inside model names: only treat the prefix as a
   // provider when it matches a configured provider id.

@@ -37,6 +37,11 @@ export interface OpenAICompatibleOptions {
   baseUrl: string;
   apiKey?: string;
   label?: string;
+  /**
+   * Sent as `reasoning_effort` on every chat call, such as "none" to keep a
+   * local reasoning model (Gemma 4, Qwen) from thinking before it answers.
+   */
+  reasoningEffort?: string;
 }
 
 /** How structured output is expressed for a given model. */
@@ -76,6 +81,7 @@ export class OpenAICompatibleAdapter implements AIProvider {
   private client?: OpenAI;
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly reasoningEffort?: string;
   /** Remembered JSON-mode downgrades, keyed by model id. */
   private jsonModes = new Map<string, JsonMode>();
 
@@ -85,6 +91,7 @@ export class OpenAICompatibleAdapter implements AIProvider {
     // Local servers (Ollama, LM Studio) ignore the key but the SDK requires
     // a non-empty string.
     this.apiKey = options.apiKey || "not-needed";
+    this.reasoningEffort = options.reasoningEffort;
   }
 
   private async getClient(): Promise<OpenAI> {
@@ -344,6 +351,8 @@ export class OpenAICompatibleAdapter implements AIProvider {
     messages.push({ role: "user", content: options.prompt });
 
     const requestParams: Record<string, unknown> = { model, messages };
+    if (this.reasoningEffort)
+      requestParams.reasoning_effort = this.reasoningEffort;
     if (options.maxOutputTokens)
       requestParams.max_tokens = options.maxOutputTokens;
     if (options.responseFormat === "json") {
@@ -431,6 +440,8 @@ export class OpenAICompatibleAdapter implements AIProvider {
       messages,
       stream: true,
     };
+    if (this.reasoningEffort)
+      requestParams.reasoning_effort = this.reasoningEffort;
     if (options.maxOutputTokens)
       requestParams.max_tokens = options.maxOutputTokens;
 

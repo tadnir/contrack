@@ -118,6 +118,13 @@ the model list**:
   to make that name work. Ollama must listen beyond its own machine: set
   `OLLAMA_HOST=0.0.0.0` where it runs.
 
+An operator can also set one server in the environment, such as an AI gateway
+the instance shares with other apps: `OPENAI_COMPATIBLE_BASE_URL`, with
+`OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_ID`, `OPENAI_COMPATIBLE_NAME` and `OPENAI_COMPATIBLE_REASONING_EFFORT`
+(see [Environment Variables](configuration.md#environment-variables)). It is
+the provider `custom:<ID>`, and the settings cannot edit or remove it. Pin its
+models with `AI_QUICK_MODEL` and `AI_DEEP_MODEL`, as `custom:<ID>:<model>`.
+
 An OpenAI-compatible server can run the **Fast model**, the **Strong model**
 and the **Embedding model**. It cannot be the **Web search model**, but
 [SearXNG](#web-search) can search the web in its place.
