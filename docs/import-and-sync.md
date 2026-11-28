@@ -362,7 +362,17 @@ server, so people sharing one instance never see each other's chats.
 Each chat day becomes one **WhatsApp messages** entry on the contact's
 timeline, which resets their stay-in-touch cadence. Contacts are matched by
 phone number. Someone you messaged on enough days who is not a contact yet is
-suggested as a new person. Groups are left out.
+suggested as a new person. Group chats never log an entry or suggest anyone.
+
+The connector also reads who is in each of your groups, so the **Connections**
+page can tie two contacts who share a small group chat. The first sync reads
+every group's members with the server's `list_groups` tool. Later syncs read
+only the groups someone wrote in since the last one, up to 40 a sync with
+`get_group_info`, and keep the rest for the next sync. Only members who are
+already your contacts are tied. Nobody is added or suggested from a group, so
+the people you do not know in a large group stay out of Contrack. A server
+without `list_groups` falls back to who wrote in each group, from
+`list_group_senders`.
 
 ### Sync options
 
@@ -452,7 +462,8 @@ contact you had before you connected: it never writes over them again.
 - **CardDAV:** contacts with their photos. In two-way mode, contacts you add
   or edit after connecting are also written back to the address book.
 - **WhatsApp:** for each direct chat, the phone number, the name, and how many
-  messages were sent and received each day. Never message text or groups.
+  messages were sent and received each day, and for each group its name and
+  the phone numbers of its members. Never message text.
 
 Contrack stores the mailbox password, the CardDAV password, the WhatsApp
 server key, and the Google sign-in encrypted with the instance's key. The key is the file `secret.key` in

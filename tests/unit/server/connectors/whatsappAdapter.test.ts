@@ -11,6 +11,7 @@ vi.mock("../../../../server/utils/urlSafety.ts", () => ({ safeFetch }));
 import {
   activityEvents,
   groupEvents,
+  membershipEvents,
   parseRpcReply,
   toolText,
   whatsappAdapter,
@@ -54,6 +55,54 @@ const ACTIVITY = [
     ],
   },
 ];
+
+/** Runs a sync to the end: its events and the cursor it returns. */
+async function runSync(
+  cursor: unknown,
+): Promise<{ events: SyncEvent[]; cursor: unknown }> {
+  const events: SyncEvent[] = [];
+  const gen = whatsappAdapter.sync({
+    config,
+    secret: { token: "k3y" },
+    cursor,
+    since: "2026-03-02T00:00:00.000Z",
+    firstSince: "2025-12-01T00:00:00.000Z",
+    selfAddresses: { emails: [], phones: [] },
+    signal: new AbortController().signal,
+    log: () => {},
+  });
+  let next = await gen.next();
+  while (!next.done) {
+    events.push(next.value);
+    next = await gen.next();
+  }
+  return { events, cursor: next.value };
+}
+
+/** A tool error reply, as the server sends a rate limit. */
+function toolError(text: string): Response {
+  const rpc = {
+    jsonrpc: "2.0",
+    id: 1,
+    result: { isError: true, content: [{ type: "text", text }] },
+  };
+  return new Response(JSON.stringify(rpc), { status: 200 });
+}
+
+const CLIMBING = {
+  JID: "120363000000000001@g.us",
+  Name: "Climbing",
+  Participants: [
+    {
+      JID: "11111@lid",
+      PhoneNumber: "447700000001@s.whatsapp.net",
+      DisplayName: "Ada",
+    },
+    { JID: "447700000002@s.whatsapp.net" },
+    // Known only by a LID: no contact can match it, but it counts.
+    { JID: "33333@lid" },
+  ],
+};
 
 /** A server reply carrying `payload` as the tool's text, framed as SSE. */
 function sseReply(payload: unknown): Response {
@@ -151,7 +200,7 @@ describe("whatsappAdapter", () => {
     });
   });
 
-  it("lists every group over the whole lookback, then says the list is whole", async () => {
+  it("falls back to who wrote in each group over the whole lookback on a server without list_groups", async () => {
     const groups = [
       {
         chat_jid: "120363000000000001@g.us",
@@ -201,6 +250,95 @@ describe("whatsappAdapter", () => {
       .map(([, o]) => JSON.parse(o.body).params)
       .find((p) => p.name === "list_group_senders");
     expect(groupCall.arguments).toEqual({ after: "2025-12-01T00:00:00.000Z" });
+  });
+
+  it("reads every group's members on the first run, and says the list is whole", async () => {
+    const community = {
+      JID: "120363000000000009@g.us",
+      IsParent: true,
+      Participants: CLIMBING.Participants,
+    };
+    const calls: string[] = [];
+    safeFetch.mockImplementation(
+      async (_url: string, options: { body: string }) => {
+        const name = JSON.parse(options.body).params.name;
+        calls.push(name);
+        return {
+          response: sseReply(
+            name === "list_groups" ? [CLIMBING, community] : ACTIVITY,
+          ),
+        };
+      },
+    );
+    const { events, cursor } = await runSync({
+      lastSyncAt: "2026-03-02T00:00:00.000Z",
+    });
+    expect(calls).toEqual(["list_chat_activity", "list_groups"]);
+    expect(events.filter((e) => e.kind === "group")).toEqual([
+      {
+        kind: "group",
+        externalId: "120363000000000001@g.us",
+        name: "Climbing",
+        memberCount: 3,
+        participants: [
+          { phone: "+447700000001", name: "Ada" },
+          { phone: "+447700000002" },
+        ],
+      },
+    ]);
+    expect(events.some((e) => e.kind === "groups_listed")).toBe(true);
+    expect(cursor).toMatchObject({ membersReadAt: expect.any(String) });
+  });
+
+  it("later reads only the groups someone wrote in, and keeps the ones it could not read", async () => {
+    const calls: Array<{ name: string; arguments: Record<string, unknown> }> =
+      [];
+    safeFetch.mockImplementation(
+      async (_url: string, options: { body: string }) => {
+        const params = JSON.parse(options.body).params;
+        calls.push(params);
+        if (params.name === "list_group_senders") {
+          return {
+            response: sseReply([{ chat_jid: CLIMBING.JID, senders: [] }]),
+          };
+        }
+        if (params.name === "get_group_info") {
+          return {
+            response:
+              params.arguments.chat_jid === CLIMBING.JID
+                ? sseReply(CLIMBING)
+                : toolError("rate limited"),
+          };
+        }
+        return { response: sseReply(ACTIVITY) };
+      },
+    );
+    const { events, cursor } = await runSync({
+      lastSyncAt: "2026-03-02T00:00:00.000Z",
+      membersReadAt: "2026-03-01T00:00:00.000Z",
+      pendingGroups: ["120363000000000002@g.us"],
+    });
+    expect(calls.map((c) => c.name)).toEqual([
+      "list_chat_activity",
+      "list_group_senders",
+      "get_group_info",
+      "get_group_info",
+    ]);
+    // Since the last run, not over the whole lookback.
+    expect(calls[1].arguments).toEqual({ after: "2026-03-01T00:00:00.000Z" });
+    expect(events.filter((e) => e.kind === "group")).toHaveLength(1);
+    // Not the whole list, so the groups it did not read stay.
+    expect(events.some((e) => e.kind === "groups_listed")).toBe(false);
+    expect(cursor).toMatchObject({
+      membersReadAt: "2026-03-01T00:00:00.000Z",
+      pendingGroups: ["120363000000000002@g.us"],
+    });
+  });
+
+  it("leaves out a community's parent group", () => {
+    expect([...membershipEvents([{ ...CLIMBING, IsParent: true }])]).toEqual(
+      [],
+    );
   });
 
   it("goes on without groups on a server that has no group tool", async () => {
