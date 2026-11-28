@@ -4,9 +4,14 @@
  * device) and logs a `message` interaction for each day you messaged with a
  * contact in a direct chat. It asks only for per-day counts through the
  * server's `list_chat_activity` tool, so no message text reaches Contrack.
- * It also lists who wrote in each group (`list_group_senders`), so the
- * network can tie two contacts who share a small group. Both tools read the
- * server's local cache and never reach WhatsApp itself.
+ * Groups tie the contacts in them, so the network can tie two contacts who
+ * share a small group. The first run reads every group's members at once
+ * (`list_groups`, one call to WhatsApp). Each later run asks only for the
+ * groups someone wrote in since the last run (`list_group_senders`, from the
+ * server's cache), and reads their members one group at a time
+ * (`get_group_info`). A server without those tools falls back to the people
+ * who wrote in each group. Only members who are contacts already are tied;
+ * a group never adds anyone.
  *
  * Each account adds its own server address and key, so one instance can
  * hold several people's WhatsApp history without mixing them.
@@ -84,6 +89,43 @@ const groupSendersSchema = z.array(
 );
 
 export type GroupSenders = z.infer<typeof groupSendersSchema>[number];
+
+/**
+ * A group and its members, as whatsmeow's GroupInfo, which `list_groups` and
+ * `get_group_info` return. A member's phone is `PhoneNumber`, or its `JID`
+ * when that is a phone JID; a member known only by a LID has neither.
+ */
+const groupInfoSchema = z.object({
+  JID: z.string(),
+  Name: z.string().optional(),
+  IsParent: z.boolean().optional(),
+  Participants: z
+    .array(
+      z.object({
+        JID: z.string(),
+        PhoneNumber: z.string().optional(),
+        DisplayName: z.string().optional(),
+      }),
+    )
+    .nullable()
+    .optional(),
+});
+
+export type GroupInfo = z.infer<typeof groupInfoSchema>;
+
+/** What a run keeps for the next one. */
+const cursorSchema = z
+  .object({
+    lastSyncAt: z.string().optional(),
+    /** When every group's members were last read. */
+    membersReadAt: z.string().optional(),
+    /** Active groups whose members a run could not read yet. */
+    pendingGroups: z.array(z.string()).optional(),
+  })
+  .passthrough();
+
+/** The most groups a run reads one at a time; the rest wait for the next run. */
+export const MAX_GROUP_READS = 40;
 
 const MCP_TIMEOUT_MS = 60_000;
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
@@ -215,6 +257,52 @@ async function fetchGroupSenders(
   return parsed.data;
 }
 
+async function fetchAllGroups(
+  config: WhatsappConfig,
+  secret: WhatsappSecret | null,
+  signal?: AbortSignal,
+): Promise<GroupInfo[]> {
+  const text = await callTool(config, secret, "list_groups", {}, signal);
+  const parsed = z
+    .array(groupInfoSchema)
+    .safeParse(JSON.parse(text || "[]") ?? []);
+  if (!parsed.success) {
+    throw new ConnectorUnavailableError(
+      `The WhatsApp server's group list has an unexpected shape: ${text.slice(0, 120)}`,
+    );
+  }
+  return parsed.data;
+}
+
+async function fetchGroup(
+  config: WhatsappConfig,
+  secret: WhatsappSecret | null,
+  chatJid: string,
+  signal?: AbortSignal,
+): Promise<GroupInfo> {
+  const text = await callTool(
+    config,
+    secret,
+    "get_group_info",
+    { chat_jid: chatJid },
+    signal,
+  );
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // The server answers an error as text, such as a rate limit.
+    throw new ConnectorUnavailableError(text.slice(0, 200));
+  }
+  const parsed = groupInfoSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ConnectorUnavailableError(
+      "The WhatsApp server's group info has an unexpected shape.",
+    );
+  }
+  return parsed.data;
+}
+
 /** The international form of a WhatsApp phone, which is digits only. */
 function e164(phone: string | undefined): string | undefined {
   const digits = phone?.replace(/\D/g, "");
@@ -265,6 +353,44 @@ export function* groupEvents(
       externalId: group.chat_jid,
       ...(group.name ? { name: group.name } : {}),
       memberCount: group.senders.length,
+      participants,
+    };
+  }
+}
+
+/** A member's phone, from its phone number or a phone JID. */
+function memberPhone(member: {
+  JID: string;
+  PhoneNumber?: string;
+}): string | undefined {
+  const jid =
+    member.PhoneNumber ||
+    (member.JID.endsWith("@s.whatsapp.net") ? member.JID : "");
+  return e164(jid.split("@")[0]);
+}
+
+/**
+ * One `group` event per group, with every member who has a phone. A
+ * community's parent group is left out: its members are the members of all
+ * its groups, so it says nothing about who knows whom.
+ */
+export function* membershipEvents(
+  groups: GroupInfo[],
+): Generator<SyncEvent, void> {
+  for (const group of groups) {
+    if (group.IsParent) continue;
+    const members = group.Participants ?? [];
+    const participants = members.flatMap((m) => {
+      const phone = memberPhone(m);
+      return phone
+        ? [{ phone, ...(m.DisplayName ? { name: m.DisplayName } : {}) }]
+        : [];
+    });
+    yield {
+      kind: "group",
+      externalId: group.JID,
+      ...(group.Name ? { name: group.Name } : {}),
+      memberCount: members.length,
       participants,
     };
   }
@@ -325,34 +451,100 @@ export const whatsappAdapter: ConnectorAdapter<WhatsappConfig, WhatsappSecret> =
         fetched++;
         yield event;
       }
-      // Groups over the whole lookback on every run: a group is the people
-      // who wrote in it in that window, so the run lists all of them.
+      const cursor = cursorSchema.safeParse(ctx.cursor ?? {});
+      const kept = cursor.success ? cursor.data : {};
+      const next: z.infer<typeof cursorSchema> = {
+        lastSyncAt: now.toISOString(),
+        ...(kept.membersReadAt ? { membersReadAt: kept.membersReadAt } : {}),
+      };
       let groupCount = 0;
       try {
-        const groups = await fetchGroupSenders(
-          ctx.config,
-          ctx.secret,
-          new Date(ctx.firstSince ?? ctx.since),
-          ctx.signal,
-        );
-        for (const event of groupEvents(groups)) {
-          ctx.signal.throwIfAborted();
-          groupCount++;
-          yield event;
+        if (!kept.membersReadAt) {
+          // The first run: every group's members, in one call.
+          ctx.log("Reading the members of every WhatsApp group");
+          const groups = await fetchAllGroups(
+            ctx.config,
+            ctx.secret,
+            ctx.signal,
+          );
+          for (const event of membershipEvents(groups)) {
+            ctx.signal.throwIfAborted();
+            groupCount++;
+            yield event;
+          }
+          yield { kind: "groups_listed" };
+          next.membersReadAt = now.toISOString();
+        } else {
+          // Later runs: only the groups someone wrote in since the last run,
+          // and the ones the last run could not read.
+          const active = await fetchGroupSenders(
+            ctx.config,
+            ctx.secret,
+            since,
+            ctx.signal,
+          );
+          const jids = [
+            ...new Set([
+              ...(kept.pendingGroups ?? []),
+              ...active.map((g) => g.chat_jid),
+            ]),
+          ];
+          const pending: string[] = [];
+          for (const [i, jid] of jids.entries()) {
+            ctx.signal.throwIfAborted();
+            if (i >= MAX_GROUP_READS) {
+              pending.push(jid);
+              continue;
+            }
+            let group: GroupInfo;
+            try {
+              group = await fetchGroup(ctx.config, ctx.secret, jid, ctx.signal);
+            } catch (err) {
+              if (ctx.signal.aborted) throw err;
+              // A rate limit or a group left: try again next run.
+              pending.push(jid);
+              continue;
+            }
+            for (const event of membershipEvents([group])) {
+              groupCount++;
+              yield event;
+            }
+          }
+          if (pending.length > 0) {
+            next.pendingGroups = pending;
+            ctx.log(`${pending.length} groups wait for the next run`);
+          }
         }
-        yield { kind: "groups_listed" };
       } catch (err) {
         if (ctx.signal.aborted) throw err;
-        yield {
-          kind: "stage_failed",
-          message: `WhatsApp groups: ${(err as Error).message}. Update whatsapp-mcp to a version with list_group_senders.`,
-        };
+        // A server without the membership tools: the people who wrote in
+        // each group over the whole lookback.
+        try {
+          const groups = await fetchGroupSenders(
+            ctx.config,
+            ctx.secret,
+            new Date(ctx.firstSince ?? ctx.since),
+            ctx.signal,
+          );
+          for (const event of groupEvents(groups)) {
+            ctx.signal.throwIfAborted();
+            groupCount++;
+            yield event;
+          }
+          yield { kind: "groups_listed" };
+        } catch (fallbackErr) {
+          if (ctx.signal.aborted) throw fallbackErr;
+          yield {
+            kind: "stage_failed",
+            message: `WhatsApp groups: ${(err as Error).message}. Update whatsapp-mcp to a version with list_groups and list_group_senders.`,
+          };
+        }
       }
       yield {
         kind: "progress",
         fetched,
         message: `Read ${chats.length} chats, ${fetched} chat days, ${groupCount} groups`,
       };
-      return { lastSyncAt: now.toISOString() };
+      return next;
     },
   };
