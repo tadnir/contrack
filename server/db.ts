@@ -156,6 +156,8 @@ export const OWNED_TABLES = [
   "events",
   // 0008_connections
   "contact_connections",
+  // 0009_chat_groups
+  "chat_groups",
 ] as const;
 
 /**

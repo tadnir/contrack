@@ -17,6 +17,8 @@ export interface RunStats {
   messages?: number;
   emails?: number;
   upcoming?: number;
+  /** Group chats listed, such as WhatsApp groups. */
+  groups?: number;
   contacts?: number;
   pushed?: number;
   ghosts?: number;

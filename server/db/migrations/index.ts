@@ -17,6 +17,7 @@ import * as m0005 from "./0005_address_change_links.ts";
 import * as m0006 from "./0006_source_origin.ts";
 import * as m0007 from "./0007_photos_not_read.ts";
 import * as m0008 from "./0008_connections.ts";
+import * as m0009 from "./0009_chat_groups.ts";
 
 export const MIGRATIONS: readonly Migration[] = [
   { id: "0001_baseline", up: m0001.up },
@@ -27,6 +28,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { id: "0006_source_origin", up: m0006.up },
   { id: "0007_photos_not_read", up: m0007.up },
   { id: "0008_connections", up: m0008.up },
+  { id: "0009_chat_groups", up: m0009.up },
 ];
 
 /** The last migration this build holds. A database that is up to date has it. */

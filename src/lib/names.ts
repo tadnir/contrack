@@ -29,7 +29,7 @@ export const NAMES = {
     label: "Connections",
     title: "Connections",
     description:
-      "Who knows whom: the ties you stated and the people who share notes",
+      "Who knows whom: the ties you stated, and the people who share notes or a group chat",
   },
   map: {
     label: "Map",

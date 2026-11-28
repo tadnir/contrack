@@ -41,6 +41,7 @@ export const OWNED_TABLES = [
   "search_passage_state",
   "events",
   "contact_connections",
+  "chat_groups",
 ];
 
 /** Virtual tables partitioned by owner. FTS uses a token, not a column. */
@@ -71,6 +72,7 @@ export const OWNED_SCHEMA_KEYS = [
   "mapViews",
   "events",
   "contactConnections",
+  "chatGroups",
 ];
 
 /** The only reasons an allow comment may give. */

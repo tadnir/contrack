@@ -25,7 +25,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A WhatsApp connector logs the days you messaged each contact in a direct
   chat, from a whatsapp-mcp server you run. It reads per-day message counts
-  only, never message text or groups.
+  only, never message text.
+- The WhatsApp connector also lists who wrote in each of your groups, from
+  the whatsapp-mcp server's cache, and the Connections page ties two contacts
+  who wrote in the same group of up to 15 people, as a dotted line.
+- The Connections page has its own link in the side rail and on the Network
+  list, besides Pulse's More menu.
 - Connections: say how two contacts know each other, such as "sister" or
   "colleague", on a contact's page. The new Connections page in Pulse draws
   the network: the connections you stated, and the contacts who share notes,

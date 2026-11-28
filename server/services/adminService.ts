@@ -627,6 +627,7 @@ export function purgeOwner(ownerId: string): void {
       "imports",
       "search_history",
       "upcoming_events",
+      "chat_groups",
       "connector_links",
       "connector_runs",
       "connectors",

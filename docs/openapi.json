@@ -5588,7 +5588,10 @@
           "id": { "type": "string" },
           "source": { "type": "string" },
           "target": { "type": "string" },
-          "kind": { "type": "string", "enum": ["connection", "shared"] },
+          "kind": {
+            "type": "string",
+            "enum": ["connection", "shared", "group"]
+          },
           "label": { "type": "string" },
           "weight": { "type": "integer" }
         },

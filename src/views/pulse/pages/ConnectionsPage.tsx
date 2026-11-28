@@ -2,7 +2,8 @@
  * Connections: the person's network as a picture. Each contact with a tie to
  * another is a dot. Solid lines are connections the person stated; dashed
  * lines join contacts who share notes, meetings or messages, thicker the
- * more they share. Pointing at a contact lights up its ties, a click opens
+ * more they share; dotted lines join contacts who wrote in the same small
+ * group chat. Pointing at a contact lights up its ties, a click opens
  * it, and a drag on the background moves the picture.
  */
 import React, { useMemo, useRef, useState } from "react";
@@ -222,7 +223,9 @@ export const ConnectionsPage = () => {
                       className={cn(
                         e.kind === "connection"
                           ? "stroke-primary"
-                          : "stroke-on-surface-variant",
+                          : e.kind === "group"
+                            ? "stroke-info"
+                            : "stroke-on-surface-variant",
                         "transition-opacity",
                       )}
                       strokeWidth={
@@ -230,7 +233,13 @@ export const ConnectionsPage = () => {
                           ? 2.5
                           : Math.min(6, 1 + Math.log2(e.weight))
                       }
-                      strokeDasharray={e.kind === "shared" ? "6 5" : undefined}
+                      strokeDasharray={
+                        e.kind === "shared"
+                          ? "6 5"
+                          : e.kind === "group"
+                            ? "2 4"
+                            : undefined
+                      }
                       opacity={lit ? 0.7 : 0.08}
                     >
                       <title>{e.label}</title>

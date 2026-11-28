@@ -2,7 +2,8 @@
  * Connections and the network. A connection is a tie the person states
  * between two of their contacts ("Dana is Avi's sister"). The network adds
  * the ties Contrack sees itself: contacts who appear on the same notes,
- * meetings or messages, through `interaction_mentions`.
+ * meetings or messages, through `interaction_mentions`, and contacts who
+ * wrote in the same small group chat (`chat_groups`).
  *
  * Every statement names the owner. A connection's two contacts are proved in
  * one statement each, so a foreign id is a 404 like one that does not exist.
@@ -25,6 +26,16 @@ import type {
   Network,
   NetworkEdge,
 } from "../../shared/contracts/network.ts";
+
+/**
+ * The most people a group may have for its members to count as tied. A big
+ * group, such as a building's or a class's, says little about who knows whom,
+ * and would draw a line between every pair in it.
+ */
+export const MAX_GROUP_MEMBERS = 15;
+
+/** Group names an edge's label lists before "and N more". */
+const LABEL_GROUPS = 2;
 
 interface ConnectionRow {
   id: string;
@@ -238,6 +249,59 @@ export const networkService = {
         weight: s.weight,
       });
       linked.add(s.source).add(s.target);
+    }
+
+    // Pairs of contacts in the same small group, with the groups they share.
+    const groupRows = sqlite
+      .prepare(
+        `SELECT externalId, name, contactIds FROM chat_groups
+          WHERE ownerId = ? AND memberCount <= ?
+          ORDER BY name`,
+      )
+      .all(scope.ownerId, MAX_GROUP_MEMBERS) as Array<{
+      externalId: string;
+      name: string | null;
+      contactIds: string;
+    }>;
+    const groupPairs = new Map<
+      string,
+      { source: string; target: string; names: string[] }
+    >();
+    for (const g of groupRows) {
+      let members: string[];
+      try {
+        members = [
+          ...new Set((JSON.parse(g.contactIds) as string[]).map(standFor)),
+        ].filter((id) => active.has(id));
+      } catch {
+        continue;
+      }
+      members.sort();
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const key = `${members[i]}|${members[j]}`;
+          const pair = groupPairs.get(key) ?? {
+            source: members[i],
+            target: members[j],
+            names: [],
+          };
+          pair.names.push(g.name || "a group");
+          groupPairs.set(key, pair);
+        }
+      }
+    }
+    for (const pair of groupPairs.values()) {
+      const shown = pair.names.slice(0, LABEL_GROUPS).join(", ");
+      const more = pair.names.length - LABEL_GROUPS;
+      edges.push({
+        id: `g-${pair.source}-${pair.target}`,
+        source: pair.source,
+        target: pair.target,
+        kind: "group",
+        label: more > 0 ? `${shown} and ${more} more` : shown,
+        weight: pair.names.length,
+      });
+      linked.add(pair.source).add(pair.target);
     }
 
     const ids = [...linked];

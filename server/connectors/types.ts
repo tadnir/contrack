@@ -75,6 +75,25 @@ export type SyncEvent =
       kind: "upcoming_listed";
     }
   | {
+      /**
+       * A group chat and the people who wrote in it, such as a WhatsApp
+       * group. `memberCount` counts everyone the source listed, contacts or
+       * not, so the network can leave out big groups.
+       */
+      kind: "group";
+      externalId: string;
+      name?: string;
+      memberCount: number;
+      participants: Participant[];
+    }
+  | {
+      /**
+       * The adapter yielded every group it has: ingest drops the connector's
+       * groups that this run did not yield.
+       */
+      kind: "groups_listed";
+    }
+  | {
       kind: "progress";
       fetched: number;
       message?: string;

@@ -105,6 +105,9 @@ const ADDED_SINCE_FIXTURE = [
   "contact_connections_owner_check",
   "contact_connections_pair_check",
   "contacts_owner_propagate",
+  // 0009_chat_groups
+  "chat_groups",
+  "idx_chat_groups_owner",
 ];
 
 interface MasterRow {
@@ -246,6 +249,7 @@ describe("a new database", () => {
       "0006_source_origin",
       "0007_photos_not_read",
       "0008_connections",
+      "0009_chat_groups",
     ]);
     const addr = dev
       .prepare(

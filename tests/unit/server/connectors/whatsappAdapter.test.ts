@@ -10,6 +10,7 @@ vi.mock("../../../../server/utils/urlSafety.ts", () => ({ safeFetch }));
 
 import {
   activityEvents,
+  groupEvents,
   parseRpcReply,
   toolText,
   whatsappAdapter,
@@ -147,6 +148,110 @@ describe("whatsappAdapter", () => {
         after: "2026-03-01T00:00:00.000Z",
         timezone: "Europe/London",
       },
+    });
+  });
+
+  it("lists every group over the whole lookback, then says the list is whole", async () => {
+    const groups = [
+      {
+        chat_jid: "120363000000000001@g.us",
+        name: "Climbing",
+        senders: [
+          { phone_number: "447700000001", name: "Ada", messages: 4 },
+          { phone_number: "447700000002", messages: 1 },
+        ],
+      },
+    ];
+    safeFetch.mockImplementation(
+      async (_url: string, options: { body: string }) => {
+        const name = JSON.parse(options.body).params.name;
+        return {
+          response: sseReply(name === "list_group_senders" ? groups : ACTIVITY),
+        };
+      },
+    );
+    const events: SyncEvent[] = [];
+    const gen = whatsappAdapter.sync({
+      config,
+      secret: { token: "k3y" },
+      cursor: null,
+      since: "2026-03-02T00:00:00.000Z",
+      firstSince: "2025-12-01T00:00:00.000Z",
+      selfAddresses: { emails: [], phones: [] },
+      signal: new AbortController().signal,
+      log: () => {},
+    });
+    for (let next = await gen.next(); !next.done; next = await gen.next()) {
+      events.push(next.value);
+    }
+    expect(events.filter((e) => e.kind === "group")).toEqual([
+      {
+        kind: "group",
+        externalId: "120363000000000001@g.us",
+        name: "Climbing",
+        memberCount: 2,
+        participants: [
+          { phone: "+447700000001", name: "Ada" },
+          { phone: "+447700000002" },
+        ],
+      },
+    ]);
+    expect(events.some((e) => e.kind === "groups_listed")).toBe(true);
+    const groupCall = safeFetch.mock.calls
+      .map(([, o]) => JSON.parse(o.body).params)
+      .find((p) => p.name === "list_group_senders");
+    expect(groupCall.arguments).toEqual({ after: "2025-12-01T00:00:00.000Z" });
+  });
+
+  it("goes on without groups on a server that has no group tool", async () => {
+    safeFetch.mockImplementation(
+      async (_url: string, options: { body: string }) => {
+        const name = JSON.parse(options.body).params.name;
+        return {
+          response:
+            name === "list_group_senders"
+              ? sseReply({ not: "a list" })
+              : sseReply(ACTIVITY),
+        };
+      },
+    );
+    const events: SyncEvent[] = [];
+    const gen = whatsappAdapter.sync({
+      config,
+      secret: { token: "k3y" },
+      cursor: null,
+      since: "2026-03-02T00:00:00.000Z",
+      selfAddresses: { emails: [], phones: [] },
+      signal: new AbortController().signal,
+      log: () => {},
+    });
+    for (let next = await gen.next(); !next.done; next = await gen.next()) {
+      events.push(next.value);
+    }
+    expect(events.filter((e) => e.kind === "interaction")).toHaveLength(2);
+    expect(events.some((e) => e.kind === "groups_listed")).toBe(false);
+    expect(events.find((e) => e.kind === "stage_failed")).toMatchObject({
+      message: expect.stringMatching(/groups/),
+    });
+  });
+
+  it("leaves a sender with no phone out of a group, but counts them", () => {
+    const [event] = [
+      ...groupEvents([
+        {
+          chat_jid: "g@g.us",
+          senders: [
+            { phone_number: "", messages: 1 },
+            { phone_number: "447700000003", messages: 2 },
+          ],
+        },
+      ]),
+    ];
+    expect(event).toEqual({
+      kind: "group",
+      externalId: "g@g.us",
+      memberCount: 2,
+      participants: [{ phone: "+447700000003" }],
     });
   });
 
