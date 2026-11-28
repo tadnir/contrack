@@ -57,6 +57,7 @@ const SIDEBAR_STOPS = [
   { role: "button", name: "Contrack" },
   { role: "link", name: "Network" },
   { role: "link", name: /^Pulse/ },
+  { role: "link", name: "Connections" },
   { role: "link", name: "Map" },
   { role: "link", name: "Ask Contrack" },
   { role: "button", name: "Command palette" },
@@ -238,12 +239,14 @@ test("on a contact page the skip link lands on the contact's name", async ({
  * The Tab budget: what each page costs now, so a change that adds stops in
  * front of the content fails here. The stops before the content include the
  * corvid mark and the Command palette button in the sidebar, and on Network
- * the All and Tracked chips and the list as one stop. A contact page adds the
+ * the All and Tracked chips and the list as one stop. The rail's Connections
+ * link and the Network list's Connections button cost one stop each. A
+ * contact page adds the
  * list's resize separator (from `lg`), the avatar ring that explains the score
  * (Ada is tracked and scored), and the Change avatar pencil, left of the name.
  */
 test.describe("Tab budget", () => {
-  test("a contact's name is within 21 Tabs of the top of the page", async ({
+  test("a contact's name is within 23 Tabs of the top of the page", async ({
     page,
     seed,
   }) => {
@@ -254,19 +257,19 @@ test.describe("Tab budget", () => {
     await expectContactLoaded(page);
     await startFromBody(page);
 
-    const presses = await tabsToReach(page, "#contact-heading", 21);
-    expect(presses).toBeLessThanOrEqual(21);
+    const presses = await tabsToReach(page, "#contact-heading", 23);
+    expect(presses).toBeLessThanOrEqual(23);
   });
 
-  test("the first row on Network is within 18 Tabs, and the list is one stop", async ({
+  test("the first row on Network is within 19 Tabs, and the list is one stop", async ({
     page,
   }) => {
     await page.goto("/");
     await expect(page.getByText("Ada Lovelace")).toBeVisible();
     await startFromBody(page);
 
-    const presses = await tabsToReach(page, LIST_ROW, 18);
-    expect(presses).toBeLessThanOrEqual(18);
+    const presses = await tabsToReach(page, LIST_ROW, 19);
+    expect(presses).toBeLessThanOrEqual(19);
     await expect(
       page
         .locator("#contact-list")

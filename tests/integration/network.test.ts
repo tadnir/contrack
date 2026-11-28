@@ -47,15 +47,41 @@ function addMeeting(contactId: string, mentions: string[]) {
   return id;
 }
 
+/** A WhatsApp group of `memberCount` people, of whom `contactIds` are contacts. */
+function addGroup(name: string, memberCount: number, contactIds: string[]) {
+  sqlite
+    .prepare(
+      `INSERT INTO chat_groups (connectorId, ownerId, externalId, name, memberCount, contactIds)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      connectorId,
+      owner,
+      `g-net-${++n}@g.us`,
+      name,
+      memberCount,
+      JSON.stringify(contactIds),
+    );
+}
+
+let connectorId: string;
+
 beforeAll(async () => {
   resetAccounts();
   const a = await createActor(makeTestApp(), { username: "networkowner" });
   owner = a.user.id;
   scope = scopeForOwnerId(owner);
+  connectorId = `conn-net-${owner}`;
+  sqlite
+    .prepare(
+      `INSERT INTO connectors (id, ownerId, kind, name) VALUES (?, ?, 'whatsapp', 'WhatsApp')`,
+    )
+    .run(connectorId, owner);
 });
 
 beforeEach(() => {
   sqlite.prepare("DELETE FROM contact_connections").run();
+  sqlite.prepare("DELETE FROM chat_groups").run();
   sqlite.prepare("DELETE FROM interaction_mentions").run();
   sqlite.prepare("DELETE FROM interactions").run();
   sqlite.prepare("DELETE FROM contacts").run();
@@ -127,5 +153,60 @@ describe("the network", () => {
     for (const e of net.edges) {
       expect([e.source, e.target].sort()).toEqual([keep, lee].sort());
     }
+  });
+
+  it("ties contacts in the same small group, and leaves big groups out", () => {
+    const a = addContact("Ana");
+    const b = addContact("Ben");
+    const c = addContact("Cal");
+    const d = addContact("Dov");
+    addGroup("Climbing", 6, [a, b, c]);
+    addGroup("Family", 4, [a, b]);
+    addGroup("Building", 200, [c, d]);
+
+    const net = networkService.getNetwork(scope, 1);
+    expect(net.nodes.map((x) => x.name)).toEqual(["Ana", "Ben", "Cal"]);
+    const byPair = Object.fromEntries(
+      net.edges.map((e) => [
+        [e.source, e.target].sort().join("+"),
+        { kind: e.kind, weight: e.weight, label: e.label },
+      ]),
+    );
+    expect(byPair).toEqual({
+      [[a, b].sort().join("+")]: {
+        kind: "group",
+        weight: 2,
+        label: "Climbing, Family",
+      },
+      [[a, c].sort().join("+")]: {
+        kind: "group",
+        weight: 1,
+        label: "Climbing",
+      },
+      [[b, c].sort().join("+")]: {
+        kind: "group",
+        weight: 1,
+        label: "Climbing",
+      },
+    });
+  });
+
+  it("draws a group tie of a merged or trashed contact right", () => {
+    const keep = addContact("Kim");
+    const dupe = addContact("Kim (old)");
+    const lee = addContact("Lee");
+    const gone = addContact("Gone");
+    sqlite
+      .prepare("UPDATE contacts SET canonicalId = ? WHERE id = ?")
+      .run(keep, dupe);
+    sqlite
+      .prepare("UPDATE contacts SET deletedAt = '2026-01-01' WHERE id = ?")
+      .run(gone);
+    addGroup("Book club", 5, [dupe, lee, gone]);
+
+    const net = networkService.getNetwork(scope, 1);
+    expect(net.nodes.map((x) => x.id).sort()).toEqual([keep, lee].sort());
+    expect(net.edges).toHaveLength(1);
+    expect(net.edges[0].kind).toBe("group");
   });
 });

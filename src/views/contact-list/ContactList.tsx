@@ -32,6 +32,7 @@ import {
   Hash,
   Radar,
   Tag,
+  Network,
 } from "lucide-react";
 import {
   useContacts,
@@ -1158,6 +1159,21 @@ export const ContactList = () => {
                   aria-label="Import"
                 >
                   <Upload className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </RailTooltip>
+              {/* The network page, from the list of the people in it. */}
+              <RailTooltip
+                key="connections"
+                label={NAMES.connections.label}
+                side="bottom"
+              >
+                <button
+                  type="button"
+                  onClick={() => navigate("/pulse/connections")}
+                  className={ICON_BTN}
+                  aria-label={NAMES.connections.label}
+                >
+                  <Network className="w-5 h-5" aria-hidden="true" />
                 </button>
               </RailTooltip>
               <ActionMenu

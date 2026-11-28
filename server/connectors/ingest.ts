@@ -306,6 +306,9 @@ const MAX_SYNCED_TAG = 100;
  * card held 40,000 addresses. A name keeps 300 characters, another field
  * 20,000, and a list 100 items.
  */
+/** A group's participants kept: the network leaves out big groups anyway. */
+const MAX_GROUP_PARTICIPANTS = 1024;
+
 function cappedContact(contact: Record<string, unknown>) {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(contact)) {
@@ -332,6 +335,13 @@ function cappedContact(contact: Record<string, unknown>) {
 function capped(event: SyncEvent): SyncEvent {
   if (event.kind === "contact") {
     return { ...event, contact: cappedContact(event.contact) };
+  }
+  if (event.kind === "group") {
+    return {
+      ...event,
+      name: event.name?.slice(0, MAX_SYNCED_TITLE),
+      participants: event.participants.slice(0, MAX_GROUP_PARTICIPANTS),
+    };
   }
   if (event.kind !== "interaction" && event.kind !== "upcoming") return event;
   const participants = event.participants.map((p) =>
@@ -391,6 +401,8 @@ export async function ingestStream(
   const failures: string[] = [];
   let hasUpcomingEvents = false;
   let upcomingListed = false;
+  const seenGroupExternalIds = new Set<string>();
+  let groupsListed = false;
 
   /** The link of the card `externalId` to a contact, if the card has one. */
   function contactLink(externalId: string) {
@@ -744,6 +756,43 @@ export async function ingestStream(
            WHERE connectorId = ? AND ownerId = ? AND kind = 'contact' AND externalId = ?`,
         )
         .run(connector.id, scope.ownerId, event.externalId);
+      return;
+    }
+
+    if (event.kind === "groups_listed") {
+      groupsListed = true;
+      return;
+    }
+
+    if (event.kind === "group") {
+      seenGroupExternalIds.add(event.externalId);
+      // Only people who are contacts already: a group suggests no one.
+      const contactIds = new Set<string>();
+      for (const p of event.participants) {
+        const id = matcher.resolveContactId(p);
+        if (id) contactIds.add(survivor(id));
+      }
+      sqlite
+        .prepare(
+          `INSERT INTO chat_groups (
+            connectorId, ownerId, externalId, name, memberCount, contactIds, updatedAt
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(connectorId, externalId) DO UPDATE SET
+            name = excluded.name,
+            memberCount = excluded.memberCount,
+            contactIds = excluded.contactIds,
+            updatedAt = excluded.updatedAt`,
+        )
+        .run(
+          connector.id,
+          scope.ownerId,
+          event.externalId,
+          event.name ?? null,
+          event.memberCount,
+          JSON.stringify([...contactIds]),
+          nowIso,
+        );
+      stats.groups = (stats.groups ?? 0) + 1;
       return;
     }
 
@@ -1463,6 +1512,19 @@ export async function ingestStream(
           );
       }
     })();
+  }
+
+  // A run that listed its groups yielded all of them, so a group it did not
+  // yield is gone, or had no messages in the window.
+  if (groupsListed) {
+    const seen = [...seenGroupExternalIds];
+    sqlite
+      .prepare(
+        `DELETE FROM chat_groups
+         WHERE connectorId = ? AND ownerId = ?
+           AND externalId NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(connector.id, scope.ownerId, JSON.stringify(seen));
   }
 
   return { stats, ingestedContactIds, failures };

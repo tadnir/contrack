@@ -83,12 +83,13 @@ const networkEdgeSchema = z
     target: z.string(),
     /**
      * `connection`: a tie the person stated. `shared`: the two appear on
-     * the same notes, meetings or messages.
+     * the same notes, meetings or messages. `group`: the two wrote in the
+     * same small group chat, such as a WhatsApp group.
      */
-    kind: z.enum(["connection", "shared"]),
-    /** The connection's type, or how many notes the two share. */
+    kind: z.enum(["connection", "shared", "group"]),
+    /** The connection's type, how many notes the two share, or the groups. */
     label: z.string(),
-    /** 1 for a connection; the shared count for `shared`. */
+    /** 1 for a connection; the shared count, or the number of groups. */
     weight: z.number().int(),
   })
   .meta({ id: "NetworkEdge" });

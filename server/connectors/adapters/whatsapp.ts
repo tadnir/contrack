@@ -4,6 +4,9 @@
  * device) and logs a `message` interaction for each day you messaged with a
  * contact in a direct chat. It asks only for per-day counts through the
  * server's `list_chat_activity` tool, so no message text reaches Contrack.
+ * It also lists who wrote in each group (`list_group_senders`), so the
+ * network can tie two contacts who share a small group. Both tools read the
+ * server's local cache and never reach WhatsApp itself.
  *
  * Each account adds its own server address and key, so one instance can
  * hold several people's WhatsApp history without mixing them.
@@ -64,6 +67,23 @@ const activitySchema = z.array(
 );
 
 export type ChatActivity = z.infer<typeof activitySchema>[number];
+
+/** One group's senders, as `list_group_senders` returns them. */
+const groupSendersSchema = z.array(
+  z.object({
+    chat_jid: z.string(),
+    name: z.string().optional(),
+    senders: z.array(
+      z.object({
+        phone_number: z.string(),
+        name: z.string().optional(),
+        messages: z.number().int().min(0),
+      }),
+    ),
+  }),
+);
+
+export type GroupSenders = z.infer<typeof groupSendersSchema>[number];
 
 const MCP_TIMEOUT_MS = 60_000;
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
@@ -173,6 +193,28 @@ async function fetchActivity(
   return parsed.data;
 }
 
+async function fetchGroupSenders(
+  config: WhatsappConfig,
+  secret: WhatsappSecret | null,
+  after: Date,
+  signal?: AbortSignal,
+): Promise<GroupSenders[]> {
+  const text = await callTool(
+    config,
+    secret,
+    "list_group_senders",
+    { after: after.toISOString() },
+    signal,
+  );
+  const parsed = groupSendersSchema.safeParse(JSON.parse(text || "[]") ?? []);
+  if (!parsed.success) {
+    throw new ConnectorUnavailableError(
+      "The WhatsApp server's group reply has an unexpected shape.",
+    );
+  }
+  return parsed.data;
+}
+
 /** The international form of a WhatsApp phone, which is digits only. */
 function e164(phone: string | undefined): string | undefined {
   const digits = phone?.replace(/\D/g, "");
@@ -206,6 +248,25 @@ export function* activityEvents(
         participants: [{ phone, ...(chat.name ? { name: chat.name } : {}) }],
       };
     }
+  }
+}
+
+/** One `group` event per group, with the senders who have a phone number. */
+export function* groupEvents(
+  groups: GroupSenders[],
+): Generator<SyncEvent, void> {
+  for (const group of groups) {
+    const participants = group.senders.flatMap((s) => {
+      const phone = e164(s.phone_number);
+      return phone ? [{ phone, ...(s.name ? { name: s.name } : {}) }] : [];
+    });
+    yield {
+      kind: "group",
+      externalId: group.chat_jid,
+      ...(group.name ? { name: group.name } : {}),
+      memberCount: group.senders.length,
+      participants,
+    };
   }
 }
 
@@ -264,10 +325,33 @@ export const whatsappAdapter: ConnectorAdapter<WhatsappConfig, WhatsappSecret> =
         fetched++;
         yield event;
       }
+      // Groups over the whole lookback on every run: a group is the people
+      // who wrote in it in that window, so the run lists all of them.
+      let groupCount = 0;
+      try {
+        const groups = await fetchGroupSenders(
+          ctx.config,
+          ctx.secret,
+          new Date(ctx.firstSince ?? ctx.since),
+          ctx.signal,
+        );
+        for (const event of groupEvents(groups)) {
+          ctx.signal.throwIfAborted();
+          groupCount++;
+          yield event;
+        }
+        yield { kind: "groups_listed" };
+      } catch (err) {
+        if (ctx.signal.aborted) throw err;
+        yield {
+          kind: "stage_failed",
+          message: `WhatsApp groups: ${(err as Error).message}. Update whatsapp-mcp to a version with list_group_senders.`,
+        };
+      }
       yield {
         kind: "progress",
         fetched,
-        message: `Read ${chats.length} chats, ${fetched} chat days`,
+        message: `Read ${chats.length} chats, ${fetched} chat days, ${groupCount} groups`,
       };
       return { lastSyncAt: now.toISOString() };
     },

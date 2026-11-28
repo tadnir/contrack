@@ -12,6 +12,7 @@ import {
   Activity,
   Keyboard,
   Command,
+  Network,
 } from "lucide-react";
 import { useCallback } from "react";
 import { navLink, SECTION_BG } from "../../lib/styles";
@@ -86,7 +87,8 @@ export const Sidebar = () => {
   const isMap = path.startsWith("/map");
   const isCleanup = path.startsWith("/settings");
   const isSearch = path.startsWith("/search");
-  const isPulse = path.startsWith("/pulse");
+  const isConnections = path.startsWith("/pulse/connections");
+  const isPulse = path.startsWith("/pulse") && !isConnections;
   const isHome =
     !isMap &&
     !isCleanup &&
@@ -184,6 +186,17 @@ export const Sidebar = () => {
           </Link>
         </RailTooltip>
       </div>
+
+      <RailTooltip label={NAMES.connections.label}>
+        <Link
+          to="/pulse/connections"
+          onClick={markPendingNavOnClick("/pulse/connections")}
+          className={navLink(isConnections)}
+          aria-label={NAMES.connections.label}
+        >
+          <Network className="w-6 h-6" />
+        </Link>
+      </RailTooltip>
 
       <RailTooltip
         label={NAMES.map.label}

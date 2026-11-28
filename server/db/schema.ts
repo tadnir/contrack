@@ -1192,6 +1192,34 @@ export const connectorLinks = sqliteTable(
   }),
 );
 
+/**
+ * chat_groups: a group chat a connector listed, such as a WhatsApp group,
+ * with how many people wrote in it and the contacts among them (a JSON array
+ * of ids). The network ties two contacts who share a small group.
+ */
+export const chatGroups = sqliteTable(
+  "chat_groups",
+  {
+    connectorId: text("connectorId")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    ownerId: text("ownerId")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    externalId: text("externalId").notNull(),
+    name: text("name"),
+    memberCount: integer("memberCount").notNull(),
+    contactIds: text("contactIds").notNull(),
+    updatedAt: text("updatedAt")
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.connectorId, table.externalId] }),
+    idxOwner: index("idx_chat_groups_owner").on(table.ownerId),
+  }),
+);
+
 export const upcomingEvents = sqliteTable(
   "upcoming_events",
   {
