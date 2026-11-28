@@ -333,6 +333,23 @@ export const networkService = {
       }
     }
 
+    // Each contact's tags: an address book's labels come in as tags, and
+    // the page names a circle after the tag most of it shares.
+    const tagsByContact = new Map<string, string[]>();
+    for (const row of sqlite
+      .prepare(
+        `SELECT t.contactId, t.tag FROM contact_tags t
+           JOIN contacts c ON c.id = t.contactId
+          WHERE c.ownerId = ?
+          ORDER BY t.tag`,
+      )
+      .all(scope.ownerId) as Array<{ contactId: string; tag: string }>) {
+      if (!active.has(row.contactId)) continue;
+      const tags = tagsByContact.get(row.contactId) ?? [];
+      if (!tags.includes(row.tag)) tags.push(row.tag);
+      tagsByContact.set(row.contactId, tags);
+    }
+
     const lists = sqlite
       .prepare(
         "SELECT id, name, icon FROM lists WHERE ownerId = ? ORDER BY sortOrder",
@@ -352,6 +369,7 @@ export const networkService = {
           score: c.score,
           lastContactedAt: c.lastContactedAt,
           listIds: listsByContact.get(c.id) ?? [],
+          tags: tagsByContact.get(c.id) ?? [],
         })),
       edges,
       groups,

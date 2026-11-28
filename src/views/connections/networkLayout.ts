@@ -2,7 +2,8 @@
  * The Connections page's layout. People are grouped into circles, the
  * groups of contacts more tied to each other than to anyone else (found with
  * the Louvain method on the ties, weighted by how much each pair shares).
- * Each circle is named after the group chat most of it shares, drawn as a
+ * Each circle is named after the label (tag) most of it shares, else the
+ * group chat most of it shares, drawn as a
  * disc of its members, and the discs sit around the person in the middle,
  * the biggest nearest. It is plain arithmetic, so the same network always
  * lands the same way.
@@ -10,6 +11,8 @@
 
 export interface LayoutNode {
   id: string;
+  /** Its tags (an address book's labels), which can name its circle. */
+  tags?: string[];
 }
 
 export interface LayoutEdge {
@@ -143,6 +146,7 @@ export function findCircles(
   groups: LayoutGroup[],
 ): Circle[] {
   const ids = nodes.map((n) => n.id).sort();
+  const tagsOf = new Map(nodes.map((n) => [n.id, n.tags ?? []]));
   const present = new Set(ids);
   const kept = edges.filter(
     (e) => present.has(e.source) && present.has(e.target),
@@ -166,7 +170,7 @@ export function findCircles(
     }
     circles.push({
       id: `circle-${community[0]}`,
-      name: circleName(community, groups),
+      name: circleName(community, groups, tagsOf),
       kind: "circle",
       memberIds: [...community].sort(byTies),
     });
@@ -191,13 +195,30 @@ export function findCircles(
 }
 
 /**
- * The name of the group chat that holds the most of a circle's members (at
- * least two), the one with fewer outsiders on a tie; null when none does.
+ * A circle's name. First the tag (an address book's label) that the most of
+ * its members have, when at least two and a third of them do: the person
+ * named that group of people themselves. Else the group chat that holds the
+ * most of them (at least two), the one with fewer outsiders on a tie. Null
+ * when neither does.
  */
 export function circleName(
   memberIds: string[],
   groups: LayoutGroup[],
+  tagsOf: Map<string, string[]> = new Map(),
 ): string | null {
+  const tagCount = new Map<string, number>();
+  for (const id of memberIds) {
+    for (const tag of tagsOf.get(id) ?? []) {
+      tagCount.set(tag, (tagCount.get(tag) ?? 0) + 1);
+    }
+  }
+  const [topTag] = [...tagCount].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  if (topTag && topTag[1] >= Math.max(2, memberIds.length / 3)) {
+    return topTag[0];
+  }
+
   const inside = new Set(memberIds);
   let best: { name: string; shared: number; outside: number } | null = null;
   for (const g of groups) {

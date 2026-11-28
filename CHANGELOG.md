@@ -56,7 +56,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Connections page groups people into circles, the bunches of contacts
   more tied to each other than to anyone else, each a disc named after the
-  group chat most of it shares. Loose ties and people with none have discs
+  group chat most of it shares. A label that at least a third of a circle
+  shares in your address book (a contact tag) names it first. Loose ties and people with none have discs
   of their own. A click on a contact lights up its ties and shows a card to
   open it; pointing at one only names it, so the picture stays still.
 - The Connections page leaves out your own contact card, found by your
