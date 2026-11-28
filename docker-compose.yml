@@ -14,6 +14,11 @@ services:
       - AI_PROVIDER=${AI_PROVIDER:-gemini}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_COMPATIBLE_BASE_URL=${OPENAI_COMPATIBLE_BASE_URL:-}
+      - OPENAI_COMPATIBLE_API_KEY=${OPENAI_COMPATIBLE_API_KEY:-}
+      - OPENAI_COMPATIBLE_ID=${OPENAI_COMPATIBLE_ID:-}
+      - OPENAI_COMPATIBLE_NAME=${OPENAI_COMPATIBLE_NAME:-}
+      - OPENAI_COMPATIBLE_REASONING_EFFORT=${OPENAI_COMPATIBLE_REASONING_EFFORT:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       # true turns AI off for the whole instance: no request reaches any AI
       # provider, whatever keys are stored. Local search keeps working.

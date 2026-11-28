@@ -208,3 +208,27 @@ describe("the model list", () => {
     modelList = [];
   });
 });
+
+describe("reasoning effort", () => {
+  it("sends the endpoint's reasoning effort on each call, and none by default", async () => {
+    responder = () => ok("A short summary");
+    await adapter.generate({
+      prompt: "Summarize",
+      model: "gemma4",
+      responseFormat: "text",
+    });
+    expect(calls[0]).not.toHaveProperty("reasoning_effort");
+
+    const quiet = new OpenAICompatibleAdapter({
+      baseUrl: "http://ai-gateway:4000/v1",
+      label: "AI Gateway",
+      reasoningEffort: "none",
+    });
+    await quiet.generate({
+      prompt: "Summarize",
+      model: "gemma4",
+      responseFormat: "text",
+    });
+    expect(calls[1]).toMatchObject({ reasoning_effort: "none" });
+  });
+});

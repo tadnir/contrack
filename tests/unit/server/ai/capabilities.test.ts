@@ -65,6 +65,11 @@ const ENV_KEYS = [
   "AI_QUICK_MODEL",
   "AI_DEEP_MODEL",
   "AI_RESEARCH_MODEL",
+  "OPENAI_COMPATIBLE_BASE_URL",
+  "OPENAI_COMPATIBLE_API_KEY",
+  "OPENAI_COMPATIBLE_ID",
+  "OPENAI_COMPATIBLE_NAME",
+  "OPENAI_COMPATIBLE_REASONING_EFFORT",
 ];
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -364,5 +369,64 @@ describe("embeddings capability", () => {
       await import("../../../../server/ai/embeddings.ts");
     expect(resolveEmbeddings().model).toBe("gemini-embedding-2");
     delete process.env.AI_EMBEDDINGS_MODEL;
+  });
+});
+
+describe("an OpenAI-compatible endpoint set in the environment", () => {
+  it("is a custom endpoint the settings cannot edit", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://ai-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_API_KEY = "sk-test";
+    process.env.OPENAI_COMPATIBLE_ID = "gateway";
+    process.env.OPENAI_COMPATIBLE_NAME = "AI Gateway";
+    expect(getProviderConfigs()).toEqual([
+      {
+        id: "custom:gateway",
+        kind: "openai-compatible",
+        label: "AI Gateway",
+        apiKey: "sk-test",
+        baseUrl: "http://ai-gateway:4000/v1",
+        source: "env",
+      },
+    ]);
+  });
+
+  it("carries its reasoning effort", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://ai-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_REASONING_EFFORT = "none";
+    expect(getProviderConfigs()[0]).toMatchObject({ reasoningEffort: "none" });
+  });
+
+  it("takes the place of a saved endpoint with the same id", () => {
+    connectOllama();
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://gw:4000/v1";
+    process.env.OPENAI_COMPATIBLE_ID = "homelab";
+    const configs = getProviderConfigs();
+    expect(configs).toHaveLength(1);
+    expect(configs[0]).toMatchObject({
+      id: "custom:homelab",
+      baseUrl: "http://gw:4000/v1",
+      source: "env",
+    });
+  });
+
+  it("is left out without an http(s) base URL, and its id defaults to env", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "ai-gateway:4000";
+    expect(getProviderConfigs()).toEqual([]);
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "https://gw.example.com/v1";
+    expect(getProviderConfigs()[0].id).toBe("custom:env");
+  });
+
+  it("runs a model pinned in AI_QUICK_MODEL and AI_DEEP_MODEL by its id", () => {
+    process.env.OPENAI_COMPATIBLE_BASE_URL = "http://ai-gateway:4000/v1";
+    process.env.OPENAI_COMPATIBLE_ID = "gateway";
+    process.env.AI_QUICK_MODEL = "custom:gateway:openai/gpt-4o-mini";
+    process.env.AI_DEEP_MODEL = "custom:gateway:openai/gpt-4o-mini";
+    for (const capability of ["quick", "deep"] as const) {
+      expect(resolveCapability(capability)).toMatchObject({
+        providerId: "custom:gateway",
+        model: "openai/gpt-4o-mini",
+        source: "env",
+      });
+    }
   });
 });
