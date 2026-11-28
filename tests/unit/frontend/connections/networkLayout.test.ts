@@ -145,4 +145,25 @@ describe("circleLayout", () => {
       expect(d).toBeLessThan(band.radius);
     }
   });
+
+  it("stretches the picture to a wide page, the band an ellipse round it", () => {
+    const wide = circleLayout(findCircles(nodes, edges, groups), 2);
+    const band = wide.circles.find((c) => c.kind === "alone")!;
+    expect(band.aspect).toBe(2);
+    const discs = wide.circles.filter((c) => c !== band);
+    for (const c of discs) {
+      // Every disc inside the band's inner ellipse.
+      const reach = Math.hypot(
+        (Math.abs(c.center.x) + c.radius) / 2,
+        Math.abs(c.center.y) + c.radius,
+      );
+      expect(reach).toBeLessThanOrEqual(band.inner!);
+    }
+    for (const id of band.memberIds) {
+      const p = wide.positions.get(id)!;
+      const d = Math.hypot(p.x / 2, p.y);
+      expect(d).toBeGreaterThan(band.inner!);
+      expect(d).toBeLessThan(band.radius);
+    }
+  });
 });
