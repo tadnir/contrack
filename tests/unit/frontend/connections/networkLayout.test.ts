@@ -80,6 +80,20 @@ describe("circleName", () => {
     expect(circleName(team, groups)).toBe("Team chat");
   });
 
+  it("is the label a third of them share, before any chat", () => {
+    const tags = new Map([
+      ["t1", ["Work"]],
+      ["t2", ["Work", "Friends"]],
+      ["t3", ["Friends"]],
+    ]);
+    // Two of four share each: Friends and Work tie, and the name sorts first.
+    expect(circleName(team, groups, tags)).toBe("Friends");
+    // One label on one person is not enough.
+    expect(circleName(team, groups, new Map([["t1", ["Work"]]]))).toBe(
+      "Team chat",
+    );
+  });
+
   it("is null when no chat holds two of them", () => {
     expect(circleName(["t1", "f1"], groups)).toBeNull();
   });

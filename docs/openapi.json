@@ -5621,7 +5621,8 @@
           "company": { "type": ["string", "null"] },
           "score": { "type": ["number", "null"] },
           "lastContactedAt": { "type": ["string", "null"] },
-          "listIds": { "type": "array", "items": { "type": "string" } }
+          "listIds": { "type": "array", "items": { "type": "string" } },
+          "tags": { "type": "array", "items": { "type": "string" } }
         },
         "required": [
           "id",
@@ -5631,7 +5632,8 @@
           "company",
           "score",
           "lastContactedAt",
-          "listIds"
+          "listIds",
+          "tags"
         ],
         "additionalProperties": false
       },

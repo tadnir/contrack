@@ -255,4 +255,26 @@ describe("the network", () => {
     expect(net.edges).toHaveLength(1);
     expect(net.groups[0].memberIds).toEqual([b, c].sort());
   });
+
+  it("gives each contact its tags, for naming the circles", () => {
+    const a = addContact("Ana");
+    const b = addContact("Ben");
+    for (const [id, tag] of [
+      [a, "Family"],
+      [a, "Climbing"],
+      [b, "Family"],
+    ]) {
+      sqlite
+        .prepare(
+          "INSERT INTO contact_tags (id, contactId, tag) VALUES (?, ?, ?)",
+        )
+        .run(`t-net-${++n}`, id, tag);
+    }
+
+    const net = networkService.getNetwork(scope, 1);
+    expect(net.nodes.map((x) => [x.name, x.tags])).toEqual([
+      ["Ana", ["Climbing", "Family"]],
+      ["Ben", ["Family"]],
+    ]);
+  });
 });

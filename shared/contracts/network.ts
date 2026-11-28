@@ -75,6 +75,8 @@ const networkNodeSchema = z
     lastContactedAt: z.string().nullable(),
     /** The ids of the lists the contact is in. */
     listIds: z.array(z.string()),
+    /** Its tags, which hold an address book's labels: they name circles. */
+    tags: z.array(z.string()),
   })
   .meta({ id: "NetworkNode" });
 
