@@ -1,6 +1,8 @@
 /**
- * Connections: the person's network as a picture. Each contact with a tie to
- * another is a dot. Solid lines are connections the person stated; dashed
+ * Connections: the person's network as a picture, a page of its own. The
+ * person is in the middle, and every contact is a dot with a faint line to
+ * them, on a ring as far out as it is long since they were in touch.
+ * "With ties" keeps only the contacts tied to another. Solid lines are connections the person stated; dashed
  * lines join contacts who share notes, meetings or messages, thicker the
  * more they share; dotted lines join contacts who wrote in the same small
  * group chat. Pointing at a contact lights up its ties, a click opens
@@ -9,17 +11,20 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Minus, Plus, RotateCcw } from "lucide-react";
-import { PageHeader } from "../../../components/layout/PageHeader";
-import { Segmented } from "../../../components/ui/Segmented";
-import { useNetwork } from "../../../api/network";
-import { PAGE_TOP, PAGE_X } from "../../../lib/styles";
-import { NAMES } from "../../../lib/names";
-import { cn } from "../../../lib/utils";
-import { fallbackAvatarUrl } from "../../../lib/avatar";
-import { usePageTitle } from "../../../hooks/usePageTitle";
-import { forceLayout } from "../lib/networkLayout";
+import { PageHeader } from "../../components/layout/PageHeader";
+import { Segmented } from "../../components/ui/Segmented";
+import { useNetwork } from "../../api/network";
+import { PAGE_TOP, PAGE_X } from "../../lib/styles";
+import { NAMES } from "../../lib/names";
+import { cn } from "../../lib/utils";
+import { fallbackAvatarUrl } from "../../lib/avatar";
+import { usePageTitle } from "../../hooks/usePageTitle";
+import { CLOSENESS_BANDS, egoLayout } from "./networkLayout";
+import { useAuth } from "../../components/auth/AuthGate";
 
 const SIZE = 1000;
+/** The person's own dot, in the middle. */
+const ME_R = 26;
 const PAD = 80;
 
 interface View {
@@ -33,7 +38,10 @@ const HOME: View = { x: 0, y: 0, zoom: 1 };
 export const ConnectionsPage = () => {
   usePageTitle(NAMES.connections.title);
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const myName = user?.displayName || user?.username || "You";
   const [minShared, setMinShared] = useState(1);
+  const [who, setWho] = useState<"everyone" | "tied">("everyone");
   const [listId, setListId] = useState("");
   const [hover, setHover] = useState<string | null>(null);
   const [view, setView] = useState<View>(HOME);
@@ -43,38 +51,37 @@ export const ConnectionsPage = () => {
 
   const { nodes, edges } = useMemo(() => {
     if (!data) return { nodes: [], edges: [] };
-    if (!listId) return data;
-    const inList = new Set(
-      data.nodes.filter((n) => n.listIds.includes(listId)).map((n) => n.id),
-    );
+    const shown = listId
+      ? data.nodes.filter((n) => n.listIds.includes(listId))
+      : data.nodes;
+    const ids = new Set(shown.map((n) => n.id));
     const kept = data.edges.filter(
-      (e) => inList.has(e.source) && inList.has(e.target),
+      (e) => ids.has(e.source) && ids.has(e.target),
     );
+    if (who === "everyone") return { nodes: shown, edges: kept };
     const linked = new Set(kept.flatMap((e) => [e.source, e.target]));
-    return {
-      nodes: data.nodes.filter((n) => linked.has(n.id)),
-      edges: kept,
-    };
-  }, [data, listId]);
+    return { nodes: shown.filter((n) => linked.has(n.id)), edges: kept };
+  }, [data, listId, who]);
 
-  const positions = useMemo(
-    () => forceLayout(nodes, edges, SIZE),
+  const { positions, bands } = useMemo(
+    () => egoLayout(nodes, edges),
     [nodes, edges],
   );
 
   // Fit the picture: the layout's extent, with room for the names.
   const box = useMemo(() => {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    // The person's own dot is always on the picture.
+    let minX = -ME_R;
+    let minY = -ME_R;
+    let maxX = ME_R;
+    let maxY = ME_R;
     for (const p of positions.values()) {
       minX = Math.min(minX, p.x);
       minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x);
       maxY = Math.max(maxY, p.y);
     }
-    if (!Number.isFinite(minX))
+    if (positions.size === 0)
       return { x: -SIZE / 2, y: -SIZE / 2, w: SIZE, h: SIZE };
     return {
       x: minX - PAD,
@@ -145,11 +152,19 @@ export const ConnectionsPage = () => {
         )}
       >
         <PageHeader
-          back={{ to: "/pulse", label: NAMES.pulse.label }}
           title={NAMES.connections.label}
           description={NAMES.connections.description}
         >
           <div className="flex flex-wrap items-center gap-2">
+            <Segmented
+              label="Who to show"
+              value={who}
+              onChange={setWho}
+              options={[
+                { value: "everyone", label: "Everyone" },
+                { value: "tied", label: "With ties" },
+              ]}
+            />
             <Segmented
               label="Shared notes before a tie"
               value={minShared}
@@ -181,8 +196,9 @@ export const ConnectionsPage = () => {
 
         {empty ? (
           <p className="text-sm text-on-surface-variant max-w-prose">
-            No ties yet. Add a connection on a contact's page, or log a note or
-            meeting with two people, and they show up here
+            {who === "tied"
+              ? "No ties yet. Add a connection on a contact's page, or log a note or meeting with two people, and they show up here"
+              : "No contacts yet"}
           </p>
         ) : (
           <div className="relative flex-1 min-h-[420px] rounded-2xl bg-surface-container-low overflow-hidden">
@@ -203,6 +219,46 @@ export const ConnectionsPage = () => {
                   <circle cx="0.5" cy="0.5" r="0.5" />
                 </clipPath>
               </defs>
+              {/* The bands of closeness, faint, each named at its top. */}
+              <g aria-hidden="true">
+                {bands.map((b) => (
+                  <g key={b.band}>
+                    <circle
+                      r={b.outer}
+                      fill="none"
+                      className="stroke-outline-variant"
+                      strokeWidth={1}
+                      opacity={0.5}
+                    />
+                    <text
+                      y={-b.outer + 14}
+                      textAnchor="middle"
+                      className="fill-on-surface-variant text-[12px] font-medium"
+                    >
+                      {CLOSENESS_BANDS[b.band].label}
+                    </text>
+                  </g>
+                ))}
+              </g>
+              {/* Every contact's line to the person. */}
+              <g aria-hidden="true">
+                {nodes.map((n) => {
+                  const p = positions.get(n.id);
+                  if (!p) return null;
+                  return (
+                    <line
+                      key={n.id}
+                      x1={0}
+                      y1={0}
+                      x2={p.x}
+                      y2={p.y}
+                      className="stroke-primary"
+                      strokeWidth={1}
+                      opacity={hover === n.id ? 0.6 : hover ? 0.02 : 0.06}
+                    />
+                  );
+                })}
+              </g>
               <g>
                 {edges.map((e) => {
                   const a = positions.get(e.source);
@@ -251,7 +307,9 @@ export const ConnectionsPage = () => {
                 {nodes.map((n) => {
                   const p = positions.get(n.id);
                   if (!p) return null;
-                  const r = 14 + Math.min(10, (degree.get(n.id) ?? 0) * 1.5);
+                  const ties = degree.get(n.id) ?? 0;
+                  // Someone with no tie yet is a smaller, quieter dot.
+                  const r = ties === 0 ? 9 : 14 + Math.min(10, ties * 1.5);
                   const dim = neighbors && !neighbors.has(n.id);
                   return (
                     <g
@@ -287,9 +345,13 @@ export const ConnectionsPage = () => {
                         preserveAspectRatio="xMidYMid slice"
                       />
                       <text
-                        y={r + 16}
+                        y={r + (ties === 0 ? 13 : 16)}
                         textAnchor="middle"
-                        className="fill-on-surface text-[13px] font-semibold"
+                        className={cn(
+                          ties === 0
+                            ? "fill-on-surface-variant text-[11px] font-medium"
+                            : "fill-on-surface text-[13px] font-semibold",
+                        )}
                         paintOrder="stroke"
                         stroke="var(--color-surface-container-low, white)"
                         strokeWidth={4}
@@ -302,6 +364,26 @@ export const ConnectionsPage = () => {
                     </g>
                   );
                 })}
+              </g>
+              <g aria-label={myName}>
+                <circle r={ME_R} className="fill-primary" />
+                <text
+                  y={6}
+                  textAnchor="middle"
+                  className="fill-on-primary text-[18px] font-bold"
+                >
+                  {myName.trim().charAt(0).toUpperCase()}
+                </text>
+                <text
+                  y={ME_R + 18}
+                  textAnchor="middle"
+                  className="fill-on-surface text-[13px] font-semibold"
+                  paintOrder="stroke"
+                  stroke="var(--color-surface-container-low, white)"
+                  strokeWidth={4}
+                >
+                  You
+                </text>
               </g>
             </svg>
             <div className="absolute right-3 bottom-3 flex flex-col gap-1">
@@ -341,6 +423,26 @@ export const ConnectionsPage = () => {
                     className="stroke-primary"
                     strokeWidth={2.5}
                   />
+                  <g aria-label={myName}>
+                    <circle r={ME_R} className="fill-primary" />
+                    <text
+                      y={6}
+                      textAnchor="middle"
+                      className="fill-on-primary text-[18px] font-bold"
+                    >
+                      {myName.trim().charAt(0).toUpperCase()}
+                    </text>
+                    <text
+                      y={ME_R + 18}
+                      textAnchor="middle"
+                      className="fill-on-surface text-[13px] font-semibold"
+                      paintOrder="stroke"
+                      stroke="var(--color-surface-container-low, white)"
+                      strokeWidth={4}
+                    >
+                      You
+                    </text>
+                  </g>
                 </svg>
                 Connection
               </span>
@@ -355,8 +457,62 @@ export const ConnectionsPage = () => {
                     strokeWidth={2}
                     strokeDasharray="6 5"
                   />
+                  <g aria-label={myName}>
+                    <circle r={ME_R} className="fill-primary" />
+                    <text
+                      y={6}
+                      textAnchor="middle"
+                      className="fill-on-primary text-[18px] font-bold"
+                    >
+                      {myName.trim().charAt(0).toUpperCase()}
+                    </text>
+                    <text
+                      y={ME_R + 18}
+                      textAnchor="middle"
+                      className="fill-on-surface text-[13px] font-semibold"
+                      paintOrder="stroke"
+                      stroke="var(--color-surface-container-low, white)"
+                      strokeWidth={4}
+                    >
+                      You
+                    </text>
+                  </g>
                 </svg>
                 Shared notes
+              </span>
+              <span className="flex items-center gap-1.5">
+                <svg width="24" height="6" aria-hidden="true">
+                  <line
+                    x1="0"
+                    y1="3"
+                    x2="24"
+                    y2="3"
+                    className="stroke-info"
+                    strokeWidth={2}
+                    strokeDasharray="2 4"
+                  />
+                  <g aria-label={myName}>
+                    <circle r={ME_R} className="fill-primary" />
+                    <text
+                      y={6}
+                      textAnchor="middle"
+                      className="fill-on-primary text-[18px] font-bold"
+                    >
+                      {myName.trim().charAt(0).toUpperCase()}
+                    </text>
+                    <text
+                      y={ME_R + 18}
+                      textAnchor="middle"
+                      className="fill-on-surface text-[13px] font-semibold"
+                      paintOrder="stroke"
+                      stroke="var(--color-surface-container-low, white)"
+                      strokeWidth={4}
+                    >
+                      You
+                    </text>
+                  </g>
+                </svg>
+                Same group chat
               </span>
             </div>
           </div>

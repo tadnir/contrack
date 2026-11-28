@@ -38,7 +38,10 @@ export const MobileNav = () => {
   const isSettings = path.startsWith("/settings");
   const isSearch = path.startsWith("/search");
   const isPulse = path.startsWith("/pulse");
-  const isNetwork = !isMap && !isPulse && !isSettings && !isSearch;
+  // Connections has no tab of its own; it is reached from the Network list.
+  const isConnections = path.startsWith("/connections");
+  const isNetwork =
+    !isMap && !isPulse && !isSettings && !isSearch && !isConnections;
 
   return (
     <nav

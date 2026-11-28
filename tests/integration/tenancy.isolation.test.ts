@@ -3918,9 +3918,17 @@ describe("connections and the network", () => {
     expect(
       forA.body.edges.some((e: { id: string }) => e.id === `c-${connectionA}`),
     ).toBe(true);
-    const aIds = new Set(seedA.contactIds);
+    // Every node is one of A's own contacts, tied or not.
+    const listA = await asUser(A)(request(app).get("/api/contacts?view=slim"));
+    const aIds = new Set(
+      (listA.body as Array<{ id: string }>).map((contact) => contact.id),
+    );
+    expect(forA.body.nodes.length).toBeGreaterThan(0);
     for (const node of forA.body.nodes) expect(aIds.has(node.id)).toBe(true);
-    expect(forC.body).toEqual({ nodes: [], edges: [], lists: [] });
+    // C has no ties, and none of A's contacts or lists.
+    expect(forC.body.edges).toEqual([]);
+    expect(forC.body.lists).toEqual([]);
+    for (const node of forC.body.nodes) expect(aIds.has(node.id)).toBe(false);
   });
 
   it("DELETE /api/connections/:id answers a foreign id like an unknown one", async () => {

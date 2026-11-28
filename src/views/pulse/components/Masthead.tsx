@@ -133,7 +133,7 @@ export const Masthead = ({
                 id: "connections",
                 label: NAMES.connections.label,
                 icon: Network,
-                onSelect: () => navigate("/pulse/connections"),
+                onSelect: () => navigate("/connections"),
               },
               {
                 id: "customize",

@@ -87,9 +87,10 @@ export const Sidebar = () => {
   const isMap = path.startsWith("/map");
   const isCleanup = path.startsWith("/settings");
   const isSearch = path.startsWith("/search");
-  const isConnections = path.startsWith("/pulse/connections");
-  const isPulse = path.startsWith("/pulse") && !isConnections;
+  const isConnections = path.startsWith("/connections");
+  const isPulse = path.startsWith("/pulse");
   const isHome =
+    !isConnections &&
     !isMap &&
     !isCleanup &&
     !isSearch &&
@@ -101,6 +102,7 @@ export const Sidebar = () => {
   const warmPulse = usePageLinkWarm("/pulse");
   const warmMap = usePageLinkWarm("/map");
   const warmAsk = usePageLinkWarm("/search");
+  const warmConnections = usePageLinkWarm("/connections");
 
   const { data: badge } = useUrgentActionItemCount();
   const urgentCount = badge?.count || 0;
@@ -189,8 +191,9 @@ export const Sidebar = () => {
 
       <RailTooltip label={NAMES.connections.label}>
         <Link
-          to="/pulse/connections"
-          onClick={markPendingNavOnClick("/pulse/connections")}
+          to="/connections"
+          onClick={markPendingNavOnClick("/connections")}
+          {...warmConnections}
           className={navLink(isConnections)}
           aria-label={NAMES.connections.label}
         >

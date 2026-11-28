@@ -32,7 +32,7 @@ import type {
  * group, such as a building's or a class's, says little about who knows whom,
  * and would draw a line between every pair in it.
  */
-export const MAX_GROUP_MEMBERS = 15;
+export const MAX_GROUP_MEMBERS = 30;
 
 /** Group names an edge's label lists before "and N more". */
 const LABEL_GROUPS = 2;
@@ -129,7 +129,7 @@ export const networkService = {
   },
 
   /**
-   * The network: every active contact with a tie to another active contact,
+   * The network: every active contact, tied to another or not,
    * the stated connections, and the pairs who share at least `minShared`
    * notes. A merged contact's ties count for the contact it was merged into.
    */
@@ -190,7 +190,7 @@ export const networkService = {
         sqlite
           .prepare(
             `SELECT c.id, c.name, c.avatarUrl, c.themeColor, c.company,
-                    c.relationshipScore AS score
+                    c.relationshipScore AS score, c.lastContactedAt
                FROM contacts c
               WHERE c.ownerId = ? AND ${ACTIVE_CONTACT_SQL}`,
           )
@@ -201,6 +201,7 @@ export const networkService = {
           themeColor: string | null;
           company: string | null;
           score: number | null;
+          lastContactedAt: string | null;
         }>
       ).map((c) => [c.id, c]),
     );
@@ -220,7 +221,6 @@ export const networkService = {
     const standFor = (id: string) => canonical.get(id) ?? id;
 
     const edges: NetworkEdge[] = [];
-    const linked = new Set<string>();
     const keep = (source: string, target: string) =>
       source !== target && active.has(source) && active.has(target);
 
@@ -236,7 +236,6 @@ export const networkService = {
         label: r.type,
         weight: 1,
       });
-      linked.add(source).add(target);
     }
     for (const s of shared) {
       if (!keep(s.source, s.target)) continue;
@@ -248,7 +247,6 @@ export const networkService = {
         label: `${s.weight} shared`,
         weight: s.weight,
       });
-      linked.add(s.source).add(s.target);
     }
 
     // Pairs of contacts in the same small group, with the groups they share.
@@ -301,10 +299,11 @@ export const networkService = {
         label: more > 0 ? `${shown} and ${more} more` : shown,
         weight: pair.names.length,
       });
-      linked.add(pair.source).add(pair.target);
     }
 
-    const ids = [...linked];
+    // Everyone, tied or not: the page places the people with no tie around
+    // the ones with ties, so the picture is the whole network.
+    const ids = [...active.keys()];
     const listsByContact = new Map<string, string[]>();
     if (ids.length > 0) {
       const rows = sqlite
@@ -316,7 +315,7 @@ export const networkService = {
         )
         .all(scope.ownerId) as Array<{ contactId: string; listId: string }>;
       for (const row of rows) {
-        if (!linked.has(row.contactId)) continue;
+        if (!active.has(row.contactId)) continue;
         const list = listsByContact.get(row.contactId) ?? [];
         list.push(row.listId);
         listsByContact.set(row.contactId, list);
@@ -340,6 +339,7 @@ export const networkService = {
           themeColor: c.themeColor,
           company: c.company,
           score: c.score,
+          lastContactedAt: c.lastContactedAt,
           listIds: listsByContact.get(c.id) ?? [],
         })),
       edges,

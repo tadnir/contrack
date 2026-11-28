@@ -39,6 +39,7 @@ import { useDialogOpen } from "./components/ui/Modal";
 const MapView = mapPage.Component;
 const PulseView = pulsePage.Component;
 const SearchView = askPage.Component;
+const ConnectionsView = connectionsPage.Component;
 /** Warmed in idle moments too (`views/settings/warm.ts`). */
 const SettingsShell = settingsShell.Component;
 
@@ -51,7 +52,13 @@ import {
   RouteFallback,
   type RouteFallbackVariant,
 } from "./components/layout/RouteFallback";
-import { askPage, mapPage, pulsePage, useWarmPages } from "./views/pages";
+import {
+  askPage,
+  connectionsPage,
+  mapPage,
+  pulsePage,
+  useWarmPages,
+} from "./views/pages";
 import { ConnectionBanner } from "./components/layout/ConnectionBanner";
 import { StartRedirect } from "./components/layout/StartRedirect";
 import { NotFoundPanel } from "./components/layout/StartPanel";
@@ -165,6 +172,7 @@ const ResponsiveLayout = () => {
   useWarmSettingsFromApp();
   const isSearch = location.pathname.startsWith("/search");
   const isPulse = location.pathname.startsWith("/pulse");
+  const isConnections = location.pathname.startsWith("/connections");
 
   // Clears the pressed-page mark in the sidebar and tab bar once the page
   // is on screen (`lib/pendingNav`).
@@ -177,8 +185,8 @@ const ResponsiveLayout = () => {
    */
   const isWide = useMediaQuery(WIDE_QUERY);
 
-  // Full-page views (cleanup, search, pulse) take the full main area
-  const isFullPage = isCleanup || isSearch || isPulse;
+  // Full-page views (cleanup, search, pulse, connections) take the full main area
+  const isFullPage = isCleanup || isSearch || isPulse || isConnections;
   /**
    * An address that names no page. The pane says "Page not found", and on a
    * phone it shows in place of the list, as a contact does.
@@ -190,7 +198,9 @@ const ResponsiveLayout = () => {
     ? NAMES.settings.label
     : isSearch
       ? NAMES.ask.label
-      : NAMES.pulse.label;
+      : isConnections
+        ? NAMES.connections.label
+        : NAMES.pulse.label;
   const fullPage = isFullPage && (
     <main
       id={MAIN_CONTENT_ID}
@@ -213,6 +223,14 @@ const ResponsiveLayout = () => {
             element={
               <RouteErrorBoundary viewName="Search">
                 <SearchView />
+              </RouteErrorBoundary>
+            }
+          />
+          <Route
+            path="/connections"
+            element={
+              <RouteErrorBoundary viewName="Connections">
+                <ConnectionsView />
               </RouteErrorBoundary>
             }
           />

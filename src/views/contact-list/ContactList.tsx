@@ -1169,7 +1169,7 @@ export const ContactList = () => {
               >
                 <button
                   type="button"
-                  onClick={() => navigate("/pulse/connections")}
+                  onClick={() => navigate("/connections")}
                   className={ICON_BTN}
                   aria-label={NAMES.connections.label}
                 >
