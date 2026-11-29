@@ -633,10 +633,13 @@ export async function ingestStream(
   function withLocalTagsAndLinks(
     contactId: string,
     remote: ContactPayload,
+    googleWins = false,
   ): ContactPayload {
     if (connector.kind !== "google") return remote;
     const out = { ...remote };
-    if (remote.tags) {
+    // When Google wins, the card's labels are the contact's tags, so a label
+    // renamed or removed in Google goes from the contact too.
+    if (remote.tags && !googleWins) {
       const tags = sqlite
         .prepare("SELECT tag FROM contact_tags WHERE contactId = ?")
         .pluck()
@@ -704,14 +707,12 @@ export async function ingestStream(
   ): void {
     try {
       if (placeholderUrl) restoreDrawnAvatar(contactId, placeholderUrl);
-      if (
-        madeBySync(contactId, externalId) ||
-        sourceWins(contactId, externalId)
-      ) {
+      const wins = sourceWins(contactId, externalId);
+      if (wins || madeBySync(contactId, externalId)) {
         contactService.updateContact(
           scope,
           contactId,
-          withLocalTagsAndLinks(contactId, remote),
+          withLocalTagsAndLinks(contactId, remote, wins),
         );
         if (noPhoto) dropSavedPhoto(contactId, externalId);
         return;

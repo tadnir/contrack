@@ -179,6 +179,7 @@ export const google = {
             name?: string;
             formattedName?: string;
             groupType?: string;
+            memberCount?: number;
           }[];
         }>(
           auth,

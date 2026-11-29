@@ -420,6 +420,36 @@ describe("connectors ingestStream", () => {
       ).toBeNull();
     });
 
+    it("makes the card's labels the contact's tags, so a renamed or removed label goes", async () => {
+      await ingest(
+        [
+          card("people/ana", "Ana Lee", "ana@example.com", {
+            tags: ["Team", "Friends"],
+          }),
+        ],
+        wins,
+      );
+      const anaId = linked("people/ana");
+      const tags = () =>
+        column(
+          "SELECT tag FROM contact_tags WHERE contactId = ? ORDER BY tag",
+          anaId,
+        );
+      expect(tags()).toEqual(["Friends", "Team"]);
+
+      await ingest(
+        [card("people/ana", "Ana Lee", "ana@example.com", { tags: ["Crew"] })],
+        wins,
+      );
+      expect(tags()).toEqual(["Crew"]);
+
+      await ingest(
+        [card("people/ana", "Ana Lee", "ana@example.com", { tags: [] })],
+        wins,
+      );
+      expect(tags()).toEqual([]);
+    });
+
     it("still only unlinks a matched contact when Google deletes its card", async () => {
       await ingest(
         [card("people/alice", "Alice G", "alice@example.com")],

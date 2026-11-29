@@ -684,7 +684,10 @@ describe("Google Workspace connector", () => {
     });
 
     it("pulls every card again when contactsWin changes, and keeps the token while it stays", async () => {
-      const list = mockPeople({ connections: [], nextSyncToken: "t2" });
+      const list = mockPeople(
+        { connections: [], nextSyncToken: "t2" },
+        vi.fn().mockResolvedValue({ data: { contactGroups: [] } }),
+      );
       const { cursor } = await run(
         { syncContacts: true, contactsWin: true },
         { contactsSyncToken: "t1", contactsFields: PERSON_FIELDS },
@@ -695,15 +698,48 @@ describe("Google Workspace connector", () => {
         contactsWin: true,
       });
 
-      await run(
-        { syncContacts: true, contactsWin: true },
-        {
-          contactsSyncToken: "t2",
-          contactsFields: PERSON_FIELDS,
-          contactsWin: true,
-        },
-      );
+      await run({ syncContacts: true, contactsWin: true }, cursor);
       expect(list.mock.calls[1][0]).toMatchObject({ syncToken: "t2" });
+    });
+
+    it("while contactsWin is on, pulls every card again when a label is renamed or its members change, and sends a card with no labels as no tags", async () => {
+      let groups = [
+        {
+          resourceName: "contactGroups/a1",
+          name: "Team",
+          groupType: "USER_CONTACT_GROUP",
+          memberCount: 2,
+        },
+      ];
+      const list = mockPeople(
+        {
+          connections: [
+            { resourceName: "people/c1", names: [{ displayName: "Ada" }] },
+          ],
+          nextSyncToken: "t2",
+        },
+        vi.fn(async () => ({ data: { contactGroups: groups } })),
+      );
+      const config = { syncContacts: true, contactsWin: true };
+      const first = await run(config, {});
+      expect(first.events).toContainEqual(
+        expect.objectContaining({
+          kind: "contact",
+          contact: expect.objectContaining({ tags: [] }),
+        }),
+      );
+
+      // Nothing changed: the token holds.
+      const same = await run(config, first.cursor);
+      expect(list.mock.calls[1][0]).toMatchObject({ syncToken: "t2" });
+
+      groups = [{ ...groups[0], name: "Crew" }];
+      const renamed = await run(config, same.cursor);
+      expect(list.mock.calls[2][0]).not.toHaveProperty("syncToken");
+
+      groups = [{ ...groups[0], memberCount: 3 }];
+      await run(config, renamed.cursor);
+      expect(list.mock.calls[3][0]).not.toHaveProperty("syncToken");
     });
 
     it("reports a person Google deleted, keeps one with an address but no name, and drops a token made for older fields", async () => {

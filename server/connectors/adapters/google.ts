@@ -134,6 +134,13 @@ export interface GoogleCursor {
   contactsFields?: string;
   /** The contactsWin setting the sync token was taken under. */
   contactsWin?: boolean;
+  /**
+   * The owner's labels (name and member count) when the sync token was
+   * taken, while contactsWin is on. A rename, or a member added or removed,
+   * does not count as a change to the contact, so a different set pulls
+   * every card again.
+   */
+  labelsKey?: string;
   calendarSyncToken?: string;
   /** When the calendar window was last listed in full. */
   calendarListedAt?: string;
@@ -385,6 +392,10 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
       Boolean(cursor.contactsWin) === Boolean(config.contactsWin)
         ? cursor.contactsSyncToken
         : undefined;
+    const contactsWin = config.contactsWin === true;
+    // The labels the saved token matches; it moves only when the contacts
+    // stage finishes, so a failed run tries the full pull again.
+    let tokenLabelsKey = contactsWin ? cursor.labelsKey : undefined;
     const calendarOn = config.syncCalendar !== false;
     let calendarSyncToken = calendarOn ? cursor.calendarSyncToken : undefined;
     let calendarListedAt = calendarOn ? cursor.calendarListedAt : undefined;
@@ -410,6 +421,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
       let pageToken: string | undefined;
       let nextSyncToken: string | undefined;
       let labels: Map<string, string> | undefined;
+      let labelsKey: string | undefined;
       /**
        * The owner's labels by resource name, read once a card has one. Of the
        * system groups, Google Contacts shows only friends, family and
@@ -420,10 +432,11 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
           // ponytail: one page of 1,000 labels. Follow nextPageToken if an
           // owner ever has more.
           const res = await people.contactGroups.list(
-            { pageSize: 1000, groupFields: "name,groupType" },
+            { pageSize: 1000, groupFields: "name,groupType,memberCount" },
             callOptions(signal),
           );
           labels = new Map();
+          const counted: string[] = [];
           for (const group of res.data.contactGroups ?? []) {
             const name = group.formattedName || group.name;
             if (
@@ -435,13 +448,23 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
                 ))
             ) {
               labels.set(group.resourceName, name);
+              counted.push(
+                `${group.resourceName}\t${name}\t${group.memberCount ?? 0}`,
+              );
             }
           }
+          labelsKey = counted.sort().join("\n");
         }
         return labels;
       };
 
       try {
+        if (contactsWin) {
+          // Labels changed since the token: every card again, so each
+          // contact's tags match its labels.
+          await labelNames();
+          if (cursor.labelsKey !== labelsKey) contactsSyncToken = undefined;
+        }
         do {
           signal.throwIfAborted();
           const params: PeopleConnectionsQuery = {
@@ -565,7 +588,9 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
                 ...(urls.length
                   ? { socialLinks: urls.map(({ url }) => ({ url })) }
                   : {}),
-                ...(tags.length ? { tags } : {}),
+                // When Google wins, a card with no labels clears the
+                // contact's tags too.
+                ...(tags.length || contactsWin ? { tags } : {}),
               },
               photoUrl: photo?.url && !placeholder ? photo.url : undefined,
               defaultPhotoUrl:
@@ -587,6 +612,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
         if (nextSyncToken) {
           contactsSyncToken = nextSyncToken;
         }
+        if (contactsWin) tokenLabelsKey = labelsKey;
         stagesSucceeded++;
       } catch (err: unknown) {
         signal.throwIfAborted();
@@ -1175,6 +1201,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
       contactsSyncToken,
       contactsFields: PERSON_FIELDS,
       contactsWin: Boolean(config.contactsWin),
+      labelsKey: tokenLabelsKey,
       calendarSyncToken,
       calendarListedAt,
       gmailHistoryId,

@@ -27,6 +27,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "Google Contacts wins" on, a contact whose only card is one of that
   account's takes the card's name and details on every sync, even one the
   sync matched by an address or one that took in another by a merge.
+  Its labels are then the contact's tags: a label renamed or removed in
+  Google goes from the contact, and renaming a label or changing its members
+  pulls every card again.
 - A WhatsApp connector logs the days you messaged each contact in a direct
   chat, from a whatsapp-mcp server you run. It reads per-day message counts
   only, never message text.
