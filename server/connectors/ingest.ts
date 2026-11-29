@@ -709,11 +709,14 @@ export async function ingestStream(
       if (placeholderUrl) restoreDrawnAvatar(contactId, placeholderUrl);
       const wins = sourceWins(contactId, externalId);
       if (wins || madeBySync(contactId, externalId)) {
-        contactService.updateContact(
-          scope,
-          contactId,
-          withLocalTagsAndLinks(contactId, remote, wins),
-        );
+        // A card that wins makes the person a real contact, even one first
+        // seen as a suggested (ghost) correspondent.
+        const ghost =
+          wins && contactService.getContactById(scope, contactId)?.isGhost;
+        contactService.updateContact(scope, contactId, {
+          ...withLocalTagsAndLinks(contactId, remote, wins),
+          ...(ghost ? { isGhost: false } : {}),
+        });
         if (noPhoto) dropSavedPhoto(contactId, externalId);
         return;
       }
