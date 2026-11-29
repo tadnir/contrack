@@ -147,10 +147,7 @@ export const ConnectionsPage = () => {
     return { nodes: shown.filter((n) => linked.has(n.id)), edges: kept };
   }, [data, listId, who]);
 
-  const circles = useMemo(
-    () => findCircles(nodes, edges, data?.groups ?? []),
-    [nodes, edges, data],
-  );
+  const circles = useMemo(() => findCircles(nodes, edges), [nodes, edges]);
   // The free area's shape, so the picture fills the page side to side.
   const aspect =
     size.height > 0
@@ -1121,13 +1118,12 @@ const LegendLine = ({
   </span>
 );
 
-/** A circle's name: its label's or chat's, else a plain one by its kind. */
+/** A circle's name: its label or company, else a plain one by its kind. */
 function discName(
   circle: { id: string; name: string | null; kind: string },
   all: Array<{ id: string; kind: string; name: string | null }>,
 ): string {
-  if (circle.kind === "loose") return "Loose ties";
-  if (circle.kind === "alone") return "No ties yet";
+  if (circle.kind === "alone") return "No label yet";
   if (circle.name) return circle.name;
   const unnamed = all.filter((c) => c.kind === "circle" && !c.name);
   return `Circle ${unnamed.findIndex((c) => c.id === circle.id) + 1}`;

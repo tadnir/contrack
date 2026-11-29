@@ -65,12 +65,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bottom right. Each circle has its own colour, the picture stretches to fill
   a wide window, the wheel zooms round the pointer, and a chosen contact's
   card lists its closest ties.
-- The Connections page groups people into circles, the bunches of contacts
-  more tied to each other than to anyone else, each a disc named after the
-  group chat most of it shares. A label that at least a third of a circle
-  shares in your address book (a contact tag) names it first. Loose ties and people with none have discs
-  of their own. A click on a contact lights up its ties and shows a card to
-  open it; pointing at one only names it, so the picture stays still.
+- The Connections page groups people into circles by your address book: each
+  label (contact tag) and each company that two or more people share is a
+  circle with that name, and someone with several sits in the one holding
+  most of their ties. Shared chats and messages only draw the lines and put
+  the most tied in the middle. The people with no label or shared company
+  ring the circles as "No label yet". A click on a contact lights up its ties
+  and shows a card to open it; pointing at one only names it, so the picture
+  stays still.
 - The Connections page leaves out your own contact card, found by your
   account's email and the addresses your connectors sign in to, since you
   are the person in the middle.

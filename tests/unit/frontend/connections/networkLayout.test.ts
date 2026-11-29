@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   circleLayout,
-  circleName,
   findCircles,
-  louvain,
 } from "../../../../src/views/connections/networkLayout";
 
 /** Every pair of `ids` tied with `weight`. */
@@ -14,96 +12,99 @@ const clique = (ids: string[], weight = 1) =>
 
 const team = ["t1", "t2", "t3", "t4"];
 const family = ["f1", "f2", "f3", "f4", "f5"];
-// Two tight bunches and one thin tie between them.
+// Two tight bunches, one thin tie between them, and a pair with no label.
 const edges = [
   ...clique(team, 3),
   ...clique(family, 3),
   { source: "t1", target: "f1", weight: 1 },
   { source: "x1", target: "x2", weight: 1 },
 ];
-const nodes = [...team, ...family, "x1", "x2", "y1", "y2"].map((id) => ({
-  id,
-}));
-const groups = [
-  { id: "g-team", name: "Team chat", memberIds: team },
-  { id: "g-office", name: "Whole office", memberIds: [...team, "y1"] },
-  { id: "g-family", name: "Family", memberIds: family },
+const nodes = [
+  ...team.map((id) => ({ id, company: "Acme" })),
+  ...family.map((id) => ({ id, tags: ["Family"] })),
+  { id: "x1" },
+  { id: "x2" },
+  { id: "y1", company: "Solo Ltd" },
+  { id: "y2" },
 ];
 
-describe("louvain", () => {
-  it("splits two bunches joined by one thin tie", () => {
-    const found = louvain(
-      [...team, ...family].sort(),
-      edges.filter((e) => !e.source.startsWith("x")),
-    );
-    expect(found.map((c) => c.join(",")).sort()).toEqual([
-      family.join(","),
-      team.join(","),
-    ]);
-  });
-
-  it("leaves everyone alone when nobody is tied", () => {
-    expect(louvain(["a", "b"], [])).toEqual([["a"], ["b"]]);
-  });
-});
-
 describe("findCircles", () => {
-  it("makes circles of the bunches, then loose ties, then people with none", () => {
-    const circles = findCircles(nodes, edges, groups);
+  it("makes a circle of each label and company two share, then everyone else", () => {
+    const circles = findCircles(nodes, edges);
     expect(
       circles.map((c) => [c.kind, c.name, [...c.memberIds].sort()]),
     ).toEqual([
       ["circle", "Family", family],
-      ["circle", "Team chat", team],
-      ["loose", null, ["x1", "x2"]],
-      ["alone", null, ["y1", "y2"]],
+      ["circle", "Acme", team],
+      // Ties alone make no circle, and nor does a company of one.
+      ["alone", null, ["x1", "x2", "y1", "y2"]],
+    ]);
+  });
+
+  it("seats someone with several in the one holding most of their ties", () => {
+    const both = nodes.map((n) =>
+      n.id === "t2" ? { ...n, tags: ["Family"] } : n,
+    );
+    const circles = findCircles(both, edges);
+    const acme = circles.find((c) => c.name === "Acme")!;
+    expect(acme.memberIds).toContain("t2");
+    expect(circles.find((c) => c.name === "Family")!.memberIds).not.toContain(
+      "t2",
+    );
+  });
+
+  it("prefers a label to a company, then the smaller one, on a tie", () => {
+    const loose = [
+      { id: "a", tags: ["Climbing"], company: "Big Co" },
+      { id: "b", tags: ["Climbing"] },
+      { id: "c", company: "Big Co" },
+      { id: "d", tags: ["Climbing", "Running"] },
+      { id: "e", tags: ["Running"] },
+      { id: "f", tags: ["Running"] },
+    ];
+    const circles = findCircles(loose, []);
+    const seat = (id: string) =>
+      circles.find((c) => c.memberIds.includes(id))!.name;
+    expect(seat("a")).toBe("Climbing");
+    // Climbing has 3, Running 3: then by name.
+    expect(seat("d")).toBe("Climbing");
+  });
+
+  it("drops a circle its people all left but one, and seats that one again", () => {
+    const pair = [
+      { id: "a", tags: ["Climbing"], company: "Big Co" },
+      { id: "b", tags: ["Climbing"] },
+      { id: "c", company: "Big Co" },
+      { id: "d", company: "Tiny" },
+      { id: "e", company: "Tiny", tags: ["Climbing"] },
+    ];
+    // e is tied to the climbers, so Tiny keeps only d.
+    const circles = findCircles(pair, [
+      { source: "e", target: "a", weight: 1 },
+      { source: "e", target: "b", weight: 1 },
+    ]);
+    expect(circles.map((c) => [c.name, [...c.memberIds].sort()])).toEqual([
+      ["Climbing", ["a", "b", "e"]],
+      [null, ["c", "d"]],
     ]);
   });
 
   it("puts the most tied member of a circle first", () => {
-    const team = findCircles(nodes, edges, groups).find(
-      (c) => c.name === "Team chat",
-    )!;
+    const acme = findCircles(nodes, edges).find((c) => c.name === "Acme")!;
     // t1 has the tie to the family too.
-    expect(team.memberIds[0]).toBe("t1");
+    expect(acme.memberIds[0]).toBe("t1");
   });
 
   it("lands the same way every time", () => {
-    expect(findCircles([...nodes].reverse(), edges, groups)).toEqual(
-      findCircles(nodes, edges, groups),
+    expect(findCircles([...nodes].reverse(), edges)).toEqual(
+      findCircles(nodes, edges),
     );
-  });
-});
-
-describe("circleName", () => {
-  it("is the chat holding the most members, the one with fewer outsiders on a tie", () => {
-    expect(circleName(team, groups)).toBe("Team chat");
-  });
-
-  it("is the label a third of them share, before any chat", () => {
-    const tags = new Map([
-      ["t1", ["Work"]],
-      ["t2", ["Work", "Friends"]],
-      ["t3", ["Friends"]],
-    ]);
-    // Two of four share each: Friends and Work tie, and the name sorts first.
-    expect(circleName(team, groups, tags)).toBe("Friends");
-    // One label on one person is not enough.
-    expect(circleName(team, groups, new Map([["t1", ["Work"]]]))).toBe(
-      "Team chat",
-    );
-  });
-
-  it("is null when no chat holds two of them", () => {
-    expect(circleName(["t1", "f1"], groups)).toBeNull();
   });
 });
 
 describe("circleLayout", () => {
   it("gives everyone a place in their own disc, and no two discs overlap", () => {
-    const { positions, circles } = circleLayout(
-      findCircles(nodes, edges, groups),
-    );
+    const { positions, circles } = circleLayout(findCircles(nodes, edges));
     expect(positions.size).toBe(nodes.length);
     const discs = circles.filter((c) => c.inner === undefined);
     for (const c of discs) {
@@ -128,9 +129,7 @@ describe("circleLayout", () => {
   });
 
   it("rings the people with no tie round all the discs", () => {
-    const { positions, circles } = circleLayout(
-      findCircles(nodes, edges, groups),
-    );
+    const { positions, circles } = circleLayout(findCircles(nodes, edges));
     const band = circles.find((c) => c.kind === "alone")!;
     const outermost = Math.max(
       ...circles
@@ -147,7 +146,7 @@ describe("circleLayout", () => {
   });
 
   it("stretches the picture to a wide page, the band an ellipse round it", () => {
-    const wide = circleLayout(findCircles(nodes, edges, groups), 2);
+    const wide = circleLayout(findCircles(nodes, edges), 2);
     const band = wide.circles.find((c) => c.kind === "alone")!;
     expect(band.aspect).toBe(2);
     const discs = wide.circles.filter((c) => c !== band);
