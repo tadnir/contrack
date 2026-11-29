@@ -4,6 +4,7 @@ import {
   fitScale,
   homeCamera,
   MAX_ZOOM,
+  pinchCamera,
   viewBoxOf,
   zoomAt,
 } from "../../../../src/views/connections/networkView";
@@ -44,5 +45,47 @@ describe("networkView", () => {
     expect(cam).toMatchObject({ cx: 100, cy: 50 });
     // 2.4 radii across the shorter side of the free room.
     expect(fitScale(box, size) * cam.zoom * 240).toBeCloseTo(500);
+  });
+
+  it("zooms with the spread of two fingers round the point between them", () => {
+    const cam = homeCamera(box);
+    const before = viewBoxOf(cam, box, size);
+    const a0 = { x: 150, y: 100 };
+    const b0 = { x: 250, y: 100 };
+    const under = { x: before.x + 200, y: before.y + 100 };
+    // The fingers spread to twice as far apart and move 40 px right.
+    const pinched = pinchCamera(
+      cam,
+      box,
+      size,
+      a0,
+      b0,
+      { x: 140, y: 100 },
+      { x: 340, y: 100 },
+    );
+    expect(pinched.zoom).toBeCloseTo(2);
+    const after = viewBoxOf(pinched, box, size);
+    const s = fitScale(box, size) * pinched.zoom;
+    expect(after.x + 240 / s).toBeCloseTo(under.x);
+    expect(after.y + 100 / s).toBeCloseTo(under.y);
+  });
+
+  it("pans with two fingers that keep their spread", () => {
+    const cam = { ...homeCamera(box), zoom: 2 };
+    const a = { x: 100, y: 100 };
+    const b = { x: 200, y: 200 };
+    const moved = pinchCamera(
+      cam,
+      box,
+      size,
+      a,
+      b,
+      { x: 130, y: 90 },
+      { x: 230, y: 190 },
+    );
+    const s = fitScale(box, size) * 2;
+    expect(moved.zoom).toBeCloseTo(2);
+    expect(moved.cx).toBeCloseTo(cam.cx - 30 / s);
+    expect(moved.cy).toBeCloseTo(cam.cy + 10 / s);
   });
 });

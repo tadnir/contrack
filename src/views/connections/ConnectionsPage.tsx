@@ -11,9 +11,10 @@
  * panel on the right lists the circles, the top tags and the people, each a
  * way to light up part of the picture; the zoom buttons sit at the bottom
  * right. A click on a contact lights up its ties and opens its card; a click
- * on the background lets go, a drag there moves the picture and the wheel
- * zooms round the pointer. Pointing at a contact only names it, so the
- * picture stays still.
+ * on the background lets go. A drag moves the picture, from the background
+ * or from a contact; the wheel zooms round the pointer, and on a touch
+ * screen two fingers pinch to zoom and move it together. Pointing at a
+ * contact only names it, so the picture stays still.
  */
 import React, {
   useCallback,
@@ -48,11 +49,13 @@ import {
   between,
   cameraOn,
   homeCamera,
+  pinchCamera,
   scaleOf,
   viewBoxOf,
   zoomAt,
   type Box,
   type Camera,
+  type Point,
   type Size,
 } from "./networkView";
 import { NetworkInsightsPane, type Highlight } from "./NetworkInsightsPane";
@@ -63,6 +66,8 @@ const ME_R = 30;
 const PAD = 60;
 /** How far a pointer may move and still be a click, not a drag. */
 const CLICK_SLOP = 4;
+/** How long the picture rests before its lines and names fit the zoom. */
+const SETTLE_MS = 120;
 const FLY_MS = 450;
 
 /**
@@ -106,12 +111,23 @@ export const ConnectionsPage = () => {
   const [camera, setCamera] = useState<Camera | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const drag = useRef<{
-    x: number;
-    y: number;
-    camera: Camera;
-    moved: boolean;
-  } | null>(null);
+  // The fingers or the mouse on the picture, by pointer id, in px from the
+  // page's top left, and what they are doing: one drags, two pinch.
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<
+    | {
+        kind: "pan";
+        x: number;
+        y: number;
+        camera: Camera;
+        moved: boolean;
+        onNode: boolean;
+      }
+    | { kind: "pinch"; a0: Point; b0: Point; camera: Camera }
+    | null
+  >(null);
+  // A drag or pinch that began on a contact does not then choose it.
+  const swallowClick = useRef(false);
   const flight = useRef<number | null>(null);
   const { data, isLoading } = useNetwork(minShared);
 
@@ -318,6 +334,15 @@ export const ConnectionsPage = () => {
   const ready = size.width > 0 && size.height > 0;
   const scale = ready ? scaleOf(cam, box, size) : 1;
   const vb = ready ? viewBoxOf(cam, box, size) : box;
+  // Lines and names are drawn for the scale the picture settles at, not on
+  // every frame of a pinch, a wheel turn or a flight: the people and their
+  // ties then redraw once it stops, so moving it stays smooth on a phone.
+  const [settled, setSettled] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(scale), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [scale]);
+  const drawScale = settled ?? scale;
 
   const flyToPerson = (id: string) => {
     const p = positions.get(id);
@@ -348,31 +373,89 @@ export const ConnectionsPage = () => {
     flyTo(zoomAt(cam, box, size, factor, free / 2, size.height / 2));
   };
 
+  const pointAt = (e: React.PointerEvent<SVGSVGElement>): Point => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+  const capture = (svg: SVGSVGElement, id: number) => {
+    try {
+      if (!svg.hasPointerCapture(id)) svg.setPointerCapture(id);
+    } catch {
+      // The pointer is already gone.
+    }
+  };
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if ((e.target as Element).closest("[data-node]")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     if (flight.current !== null) cancelAnimationFrame(flight.current);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { x: e.clientX, y: e.clientY, camera: cam, moved: false };
+    const at = pointAt(e);
+    pointers.current.set(e.pointerId, at);
+    if (pointers.current.size === 1) {
+      swallowClick.current = false;
+      gesture.current = {
+        kind: "pan",
+        x: at.x,
+        y: at.y,
+        camera: cam,
+        moved: false,
+        onNode: (e.target as Element).closest("[data-node]") !== null,
+      };
+      return;
+    }
+    if (pointers.current.size === 2) {
+      // A second finger turns the drag into a pinch.
+      const [a0, b0] = [...pointers.current.values()];
+      gesture.current = { kind: "pinch", a0, b0, camera: cam };
+      swallowClick.current = true;
+      for (const id of pointers.current.keys()) capture(e.currentTarget, id);
+    }
   };
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const start = drag.current;
-    if (!start) return;
-    if (
-      !start.moved &&
-      Math.hypot(e.clientX - start.x, e.clientY - start.y) < CLICK_SLOP
-    )
+    if (!pointers.current.has(e.pointerId)) return;
+    const at = pointAt(e);
+    pointers.current.set(e.pointerId, at);
+    const now = gesture.current;
+    if (!now) return;
+    if (now.kind === "pinch") {
+      const [a1, b1] = [...pointers.current.values()];
+      if (!a1 || !b1) return;
+      setCamera(pinchCamera(now.camera, box, size, now.a0, now.b0, a1, b1));
       return;
-    start.moved = true;
+    }
+    if (!now.moved && Math.hypot(at.x - now.x, at.y - now.y) < CLICK_SLOP)
+      return;
+    if (!now.moved) {
+      now.moved = true;
+      swallowClick.current = true;
+      // Keep the drag once the pointer leaves the contact it began on.
+      capture(e.currentTarget, e.pointerId);
+    }
+    const s = scaleOf(now.camera, box, size);
     setCamera({
-      ...start.camera,
-      cx: start.camera.cx - (e.clientX - start.x) / scale,
-      cy: start.camera.cy - (e.clientY - start.y) / scale,
+      ...now.camera,
+      cx: now.camera.cx - (at.x - now.x) / s,
+      cy: now.camera.cy - (at.y - now.y) / s,
     });
   };
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const now = gesture.current;
+    if (pointers.current.size === 1) {
+      // One finger of a pinch lifted: the other drags on from where it is.
+      const [rest] = [...pointers.current.values()];
+      gesture.current = {
+        kind: "pan",
+        x: rest.x,
+        y: rest.y,
+        camera: cam,
+        moved: true,
+        onNode: false,
+      };
+      return;
+    }
+    if (pointers.current.size > 0) return;
+    gesture.current = null;
     // A click on the background, not a drag, lets go of the contact.
-    if (drag.current && !drag.current.moved) setSelected(null);
-    drag.current = null;
+    if (now?.kind === "pan" && !now.moved && !now.onNode) setSelected(null);
   };
 
   // The wheel zooms round the pointer. A native listener, since React's
@@ -404,6 +487,291 @@ export const ConnectionsPage = () => {
     return () => svg.removeEventListener("wheel", onWheel);
   });
 
+  // The picture itself. It does not depend on the camera, so a drag only
+  // moves the viewBox.
+  const named = useMemo(
+    () => discs.filter((c) => c.inner === undefined),
+    [discs],
+  );
+  const picture = useMemo(
+    () => (
+      <>
+        {/* Each circle, a tinted disc. */}
+        <g aria-hidden="true">
+          {discs.map((c) => {
+            const info = discInfo.get(c.id)!;
+            const dim = lit !== null && !c.memberIds.some((id) => lit.has(id));
+            if (c.inner !== undefined) {
+              return (
+                <ellipse
+                  key={c.id}
+                  rx={c.inner * (c.aspect ?? 1)}
+                  ry={c.inner}
+                  fill="none"
+                  className="stroke-outline-variant"
+                  strokeWidth={1.5 / drawScale}
+                  strokeDasharray={`${6 / drawScale} ${8 / drawScale}`}
+                  opacity={dim ? 0.3 : 1}
+                />
+              );
+            }
+            return (
+              <circle
+                key={c.id}
+                cx={c.center.x}
+                cy={c.center.y}
+                r={c.radius}
+                fill={info.color}
+                fillOpacity={c.kind === "circle" ? 0.08 : 0.04}
+                stroke={info.color}
+                strokeOpacity={0.45}
+                strokeWidth={1.5 / drawScale}
+                strokeDasharray={
+                  c.kind === "circle"
+                    ? undefined
+                    : `${6 / drawScale} ${8 / drawScale}`
+                }
+                opacity={dim ? 0.35 : 1}
+              />
+            );
+          })}
+        </g>
+
+        {/* Lines from the person in the middle to each circle. */}
+        <g aria-hidden="true">
+          {named.map((c) => (
+            <line
+              key={c.id}
+              x1={0}
+              y1={0}
+              x2={c.center.x}
+              y2={c.center.y}
+              stroke={discInfo.get(c.id)!.color}
+              strokeOpacity={lit ? 0.04 : 0.14}
+              strokeWidth={2 / drawScale}
+            />
+          ))}
+        </g>
+
+        <g>
+          {edges.map((e) => {
+            const a = positions.get(e.source);
+            const b = positions.get(e.target);
+            if (!a || !b) return null;
+            const on =
+              selected !== null &&
+              (e.source === selected || e.target === selected);
+            const inside = discOf.get(e.source) === discOf.get(e.target);
+            const color =
+              e.kind === "connection"
+                ? "var(--color-primary)"
+                : inside
+                  ? discInfo.get(discOf.get(e.source)!.id)!.color
+                  : "var(--color-on-surface-variant)";
+            // A gentle bow, so lines that cross the picture read apart.
+            const mx = (a.x + b.x) / 2;
+            const my = (a.y + b.y) / 2;
+            const bow = inside ? 0 : 0.12;
+            const qx = mx - (b.y - a.y) * bow;
+            const qy = my + (b.x - a.x) * bow;
+            const base =
+              e.kind === "connection"
+                ? 2.5
+                : Math.min(5, 1 + Math.log2(e.weight));
+            return (
+              <path
+                key={e.id}
+                d={`M${a.x} ${a.y}Q${qx} ${qy} ${b.x} ${b.y}`}
+                fill="none"
+                stroke={color}
+                strokeWidth={(on ? base + 1 : base) / Math.sqrt(drawScale)}
+                strokeLinecap="round"
+                strokeDasharray={
+                  e.kind === "shared"
+                    ? "6 5"
+                    : e.kind === "group"
+                      ? "2 4"
+                      : undefined
+                }
+                // Faint until a contact is chosen, then only its own.
+                opacity={on ? 0.9 : selected ? 0.02 : lit ? 0.05 : 0.16}
+              >
+                <title>{e.label}</title>
+              </path>
+            );
+          })}
+        </g>
+
+        <g>
+          {nodes.map((n) => {
+            const p = positions.get(n.id);
+            if (!p) return null;
+            const ties = degree.get(n.id) ?? 0;
+            const disc = discOf.get(n.id);
+            const ring = n.themeColor ?? discInfo.get(disc?.id ?? "")?.color;
+            // Someone with no tie yet is a smaller, quieter dot.
+            const r = ties === 0 ? 10 : 14 + Math.min(10, ties * 1.2);
+            const isLit = lit?.has(n.id) ?? false;
+            const dim = lit !== null && !isLit;
+            const isChosen = selected === n.id;
+            // Named once there is room for it, and a lit one always.
+            const showName =
+              isChosen || (lit !== null ? isLit : drawScale * r >= 13);
+            const font = (ties === 0 ? 11 : 12.5) / drawScale; // the same size on screen
+            return (
+              <g
+                key={n.id}
+                data-node
+                transform={`translate(${p.x} ${p.y})`}
+                opacity={dim ? 0.18 : 1}
+                className="cursor-pointer focus:outline-none"
+                tabIndex={0}
+                role="button"
+                aria-pressed={isChosen}
+                aria-label={n.name}
+                onClick={() => {
+                  if (swallowClick.current) return;
+                  setSelected((s) => (s === n.id ? null : n.id));
+                }}
+                onDoubleClick={() => navigate(`/contact/${n.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelected((s) => (s === n.id ? null : n.id));
+                  }
+                }}
+              >
+                {isChosen && <circle r={r * 2.4} fill="url(#network-glow)" />}
+                <circle
+                  r={r + (isChosen ? 4 : 2.5)}
+                  fill={ring ?? "var(--color-primary)"}
+                />
+                <image
+                  href={n.avatarUrl || fallbackAvatarUrl(n.name)}
+                  x={-r}
+                  y={-r}
+                  width={r * 2}
+                  height={r * 2}
+                  clipPath="url(#network-avatar)"
+                  preserveAspectRatio="xMidYMid slice"
+                />
+                {showName && (
+                  <text
+                    y={r + 4 / drawScale + font}
+                    textAnchor="middle"
+                    className={cn(
+                      ties === 0
+                        ? "fill-on-surface-variant font-medium"
+                        : "fill-on-surface font-semibold",
+                    )}
+                    style={{ fontSize: font }}
+                    paintOrder="stroke"
+                    stroke="var(--color-surface-container-lowest)"
+                    strokeWidth={font / 3}
+                    strokeLinejoin="round"
+                  >
+                    {n.name}
+                  </text>
+                )}
+                <title>{n.company ? `${n.name}, ${n.company}` : n.name}</title>
+              </g>
+            );
+          })}
+        </g>
+
+        {/* Each circle's name, a pill at its top, over the people. */}
+        <g aria-hidden="true">
+          {discs.map((c) => {
+            const info = discInfo.get(c.id)!;
+            const font = 14 / Math.max(drawScale, 0.35);
+            const width = (info.name.length * 0.62 + 2.2) * font;
+            // The band's name sits at its foot, clear of the panel at the top.
+            const y = c.inner !== undefined ? c.inner : c.center.y - c.radius;
+            const x = c.inner !== undefined ? 0 : c.center.x;
+            const dim = lit !== null && !c.memberIds.some((id) => lit.has(id));
+            return (
+              <g
+                key={c.id}
+                transform={`translate(${x} ${y})`}
+                opacity={dim ? 0.35 : 1}
+              >
+                <rect
+                  x={-width / 2}
+                  y={-font * 0.95}
+                  width={width}
+                  height={font * 1.9}
+                  rx={font * 0.95}
+                  className="fill-surface-container-high"
+                  stroke={info.color}
+                  strokeOpacity={0.6}
+                  strokeWidth={1.2 / drawScale}
+                />
+                <circle
+                  cx={-width / 2 + font * 0.85}
+                  r={font * 0.28}
+                  fill={info.color}
+                />
+                <text
+                  x={font * 0.4}
+                  y={font * 0.35}
+                  textAnchor="middle"
+                  className="fill-on-surface font-semibold"
+                  style={{ fontSize: font }}
+                >
+                  {info.name}
+                </text>
+              </g>
+            );
+          })}
+        </g>
+
+        <g aria-label={myName}>
+          <circle r={ME_R * 2.2} fill="url(#network-glow)" />
+          <circle
+            r={ME_R + 4}
+            className="fill-surface-container-lowest stroke-primary"
+            strokeWidth={2}
+          />
+          <circle r={ME_R} fill="url(#network-me)" />
+          <text
+            y={7}
+            textAnchor="middle"
+            className="fill-on-primary font-bold"
+            style={{ fontSize: 20 }}
+          >
+            {myName.trim().charAt(0).toUpperCase()}
+          </text>
+          <text
+            y={ME_R + 22}
+            textAnchor="middle"
+            className="fill-on-surface font-bold"
+            style={{ fontSize: 13 / Math.max(drawScale, 0.5) }}
+            paintOrder="stroke"
+            stroke="var(--color-surface-container-lowest)"
+            strokeWidth={4}
+          >
+            You
+          </text>
+        </g>
+      </>
+    ),
+    [
+      discs,
+      discInfo,
+      discOf,
+      named,
+      edges,
+      nodes,
+      positions,
+      degree,
+      lit,
+      selected,
+      drawScale,
+      myName,
+      navigate,
+    ],
+  );
+
   // "/" finds, Escape lets go, I opens the insights.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -431,7 +799,6 @@ export const ConnectionsPage = () => {
 
   const lists = data?.lists ?? [];
   const empty = !isLoading && nodes.length === 0;
-  const named = discs.filter((c) => c.inner === undefined);
 
   const filters = (
     <div className="flex flex-wrap items-center gap-2">
@@ -570,270 +937,7 @@ export const ConnectionsPage = () => {
               aria-hidden="true"
             />
 
-            {/* Each circle, a tinted disc. */}
-            <g aria-hidden="true">
-              {discs.map((c) => {
-                const info = discInfo.get(c.id)!;
-                const dim =
-                  lit !== null && !c.memberIds.some((id) => lit.has(id));
-                if (c.inner !== undefined) {
-                  return (
-                    <ellipse
-                      key={c.id}
-                      rx={c.inner * (c.aspect ?? 1)}
-                      ry={c.inner}
-                      fill="none"
-                      className="stroke-outline-variant"
-                      strokeWidth={1.5 / scale}
-                      strokeDasharray={`${6 / scale} ${8 / scale}`}
-                      opacity={dim ? 0.3 : 1}
-                    />
-                  );
-                }
-                return (
-                  <circle
-                    key={c.id}
-                    cx={c.center.x}
-                    cy={c.center.y}
-                    r={c.radius}
-                    fill={info.color}
-                    fillOpacity={c.kind === "circle" ? 0.08 : 0.04}
-                    stroke={info.color}
-                    strokeOpacity={0.45}
-                    strokeWidth={1.5 / scale}
-                    strokeDasharray={
-                      c.kind === "circle"
-                        ? undefined
-                        : `${6 / scale} ${8 / scale}`
-                    }
-                    opacity={dim ? 0.35 : 1}
-                  />
-                );
-              })}
-            </g>
-
-            {/* Lines from the person in the middle to each circle. */}
-            <g aria-hidden="true">
-              {named.map((c) => (
-                <line
-                  key={c.id}
-                  x1={0}
-                  y1={0}
-                  x2={c.center.x}
-                  y2={c.center.y}
-                  stroke={discInfo.get(c.id)!.color}
-                  strokeOpacity={lit ? 0.04 : 0.14}
-                  strokeWidth={2 / scale}
-                />
-              ))}
-            </g>
-
-            <g>
-              {edges.map((e) => {
-                const a = positions.get(e.source);
-                const b = positions.get(e.target);
-                if (!a || !b) return null;
-                const on =
-                  selected !== null &&
-                  (e.source === selected || e.target === selected);
-                const inside = discOf.get(e.source) === discOf.get(e.target);
-                const color =
-                  e.kind === "connection"
-                    ? "var(--color-primary)"
-                    : inside
-                      ? discInfo.get(discOf.get(e.source)!.id)!.color
-                      : "var(--color-on-surface-variant)";
-                // A gentle bow, so lines that cross the picture read apart.
-                const mx = (a.x + b.x) / 2;
-                const my = (a.y + b.y) / 2;
-                const bow = inside ? 0 : 0.12;
-                const qx = mx - (b.y - a.y) * bow;
-                const qy = my + (b.x - a.x) * bow;
-                const base =
-                  e.kind === "connection"
-                    ? 2.5
-                    : Math.min(5, 1 + Math.log2(e.weight));
-                return (
-                  <path
-                    key={e.id}
-                    d={`M${a.x} ${a.y}Q${qx} ${qy} ${b.x} ${b.y}`}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={(on ? base + 1 : base) / Math.sqrt(scale)}
-                    strokeLinecap="round"
-                    strokeDasharray={
-                      e.kind === "shared"
-                        ? "6 5"
-                        : e.kind === "group"
-                          ? "2 4"
-                          : undefined
-                    }
-                    // Faint until a contact is chosen, then only its own.
-                    opacity={on ? 0.9 : selected ? 0.02 : lit ? 0.05 : 0.16}
-                  >
-                    <title>{e.label}</title>
-                  </path>
-                );
-              })}
-            </g>
-
-            <g>
-              {nodes.map((n) => {
-                const p = positions.get(n.id);
-                if (!p) return null;
-                const ties = degree.get(n.id) ?? 0;
-                const disc = discOf.get(n.id);
-                const ring =
-                  n.themeColor ?? discInfo.get(disc?.id ?? "")?.color;
-                // Someone with no tie yet is a smaller, quieter dot.
-                const r = ties === 0 ? 10 : 14 + Math.min(10, ties * 1.2);
-                const isLit = lit?.has(n.id) ?? false;
-                const dim = lit !== null && !isLit;
-                const isChosen = selected === n.id;
-                // Named once there is room for it, and a lit one always.
-                const showName =
-                  isChosen || (lit !== null ? isLit : scale * r >= 13);
-                const font = (ties === 0 ? 11 : 12.5) / scale; // the same size on screen
-                return (
-                  <g
-                    key={n.id}
-                    data-node
-                    transform={`translate(${p.x} ${p.y})`}
-                    opacity={dim ? 0.18 : 1}
-                    className="cursor-pointer focus:outline-none"
-                    tabIndex={0}
-                    role="button"
-                    aria-pressed={isChosen}
-                    aria-label={n.name}
-                    onClick={() =>
-                      setSelected((s) => (s === n.id ? null : n.id))
-                    }
-                    onDoubleClick={() => navigate(`/contact/${n.id}`)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelected((s) => (s === n.id ? null : n.id));
-                      }
-                    }}
-                  >
-                    {isChosen && (
-                      <circle r={r * 2.4} fill="url(#network-glow)" />
-                    )}
-                    <circle
-                      r={r + (isChosen ? 4 : 2.5)}
-                      fill={ring ?? "var(--color-primary)"}
-                    />
-                    <image
-                      href={n.avatarUrl || fallbackAvatarUrl(n.name)}
-                      x={-r}
-                      y={-r}
-                      width={r * 2}
-                      height={r * 2}
-                      clipPath="url(#network-avatar)"
-                      preserveAspectRatio="xMidYMid slice"
-                    />
-                    {showName && (
-                      <text
-                        y={r + 4 / scale + font}
-                        textAnchor="middle"
-                        className={cn(
-                          ties === 0
-                            ? "fill-on-surface-variant font-medium"
-                            : "fill-on-surface font-semibold",
-                        )}
-                        style={{ fontSize: font }}
-                        paintOrder="stroke"
-                        stroke="var(--color-surface-container-lowest)"
-                        strokeWidth={font / 3}
-                        strokeLinejoin="round"
-                      >
-                        {n.name}
-                      </text>
-                    )}
-                    <title>
-                      {n.company ? `${n.name}, ${n.company}` : n.name}
-                    </title>
-                  </g>
-                );
-              })}
-            </g>
-
-            {/* Each circle's name, a pill at its top, over the people. */}
-            <g aria-hidden="true">
-              {discs.map((c) => {
-                const info = discInfo.get(c.id)!;
-                const font = 14 / Math.max(scale, 0.35);
-                const width = (info.name.length * 0.62 + 2.2) * font;
-                // The band's name sits at its foot, clear of the panel at the top.
-                const y =
-                  c.inner !== undefined ? c.inner : c.center.y - c.radius;
-                const x = c.inner !== undefined ? 0 : c.center.x;
-                const dim =
-                  lit !== null && !c.memberIds.some((id) => lit.has(id));
-                return (
-                  <g
-                    key={c.id}
-                    transform={`translate(${x} ${y})`}
-                    opacity={dim ? 0.35 : 1}
-                  >
-                    <rect
-                      x={-width / 2}
-                      y={-font * 0.95}
-                      width={width}
-                      height={font * 1.9}
-                      rx={font * 0.95}
-                      className="fill-surface-container-high"
-                      stroke={info.color}
-                      strokeOpacity={0.6}
-                      strokeWidth={1.2 / scale}
-                    />
-                    <circle
-                      cx={-width / 2 + font * 0.85}
-                      r={font * 0.28}
-                      fill={info.color}
-                    />
-                    <text
-                      x={font * 0.4}
-                      y={font * 0.35}
-                      textAnchor="middle"
-                      className="fill-on-surface font-semibold"
-                      style={{ fontSize: font }}
-                    >
-                      {info.name}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-
-            <g aria-label={myName}>
-              <circle r={ME_R * 2.2} fill="url(#network-glow)" />
-              <circle
-                r={ME_R + 4}
-                className="fill-surface-container-lowest stroke-primary"
-                strokeWidth={2}
-              />
-              <circle r={ME_R} fill="url(#network-me)" />
-              <text
-                y={7}
-                textAnchor="middle"
-                className="fill-on-primary font-bold"
-                style={{ fontSize: 20 }}
-              >
-                {myName.trim().charAt(0).toUpperCase()}
-              </text>
-              <text
-                y={ME_R + 22}
-                textAnchor="middle"
-                className="fill-on-surface font-bold"
-                style={{ fontSize: 13 / Math.max(scale, 0.5) }}
-                paintOrder="stroke"
-                stroke="var(--color-surface-container-lowest)"
-                strokeWidth={4}
-              >
-                You
-              </text>
-            </g>
+            {picture}
           </svg>
         )}
 
