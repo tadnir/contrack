@@ -41,51 +41,65 @@ describe("findCircles", () => {
     ]);
   });
 
-  it("seats someone with several in the one holding most of their ties", () => {
+  it("seats someone with several in the smaller one, even with more ties in the bigger", () => {
+    // f2 is tied to the whole family, but Book club (f2, x1) is smaller.
     const both = nodes.map((n) =>
-      n.id === "t2" ? { ...n, tags: ["Family"] } : n,
+      n.id === "f2" || n.id === "x1"
+        ? {
+            ...n,
+            tags: [...((n as { tags?: string[] }).tags ?? []), "Book club"],
+          }
+        : n,
     );
     const circles = findCircles(both, edges);
-    const acme = circles.find((c) => c.name === "Acme")!;
-    expect(acme.memberIds).toContain("t2");
-    expect(circles.find((c) => c.name === "Family")!.memberIds).not.toContain(
-      "t2",
-    );
+    const seat = (id: string) =>
+      circles.find((c) => c.memberIds.includes(id))!.name;
+    expect(seat("f2")).toBe("Book club");
+    expect(seat("x1")).toBe("Book club");
+    expect(seat("f1")).toBe("Family");
   });
 
-  it("prefers a label to a company, then the smaller one, on a tie", () => {
+  it("between two of a size, prefers the one holding more ties, then a label to a company, then by name", () => {
     const loose = [
       { id: "a", tags: ["Climbing"], company: "Big Co" },
       { id: "b", tags: ["Climbing"] },
       { id: "c", company: "Big Co" },
-      { id: "d", tags: ["Climbing", "Running"] },
+      { id: "d", tags: ["Hiking", "Running"] },
       { id: "e", tags: ["Running"] },
-      { id: "f", tags: ["Running"] },
+      { id: "f", tags: ["Hiking"] },
+      { id: "g", tags: ["Chess", "Go"] },
+      { id: "h", tags: ["Chess"] },
+      { id: "i", tags: ["Go"] },
     ];
-    const circles = findCircles(loose, []);
+    const circles = findCircles(loose, [
+      { source: "g", target: "i", weight: 1 },
+    ]);
     const seat = (id: string) =>
       circles.find((c) => c.memberIds.includes(id))!.name;
+    // Climbing and Big Co both hold 2 with a: the label.
     expect(seat("a")).toBe("Climbing");
-    // Climbing has 3, Running 3: then by name.
-    expect(seat("d")).toBe("Climbing");
+    // Hiking and Running hold 2 each, no ties: by name.
+    expect(seat("d")).toBe("Hiking");
+    // Chess and Go hold 2 each: g's tie is in Go.
+    expect(seat("g")).toBe("Go");
   });
 
   it("drops a circle its people all left but one, and seats that one again", () => {
     const pair = [
-      { id: "a", tags: ["Climbing"], company: "Big Co" },
-      { id: "b", tags: ["Climbing"] },
-      { id: "c", company: "Big Co" },
-      { id: "d", company: "Tiny" },
-      { id: "e", company: "Tiny", tags: ["Climbing"] },
+      { id: "a", tags: ["Big", "Small one"] },
+      { id: "b", tags: ["Big", "Small two"] },
+      { id: "c", tags: ["Big"] },
+      { id: "x", tags: ["Small one"] },
+      { id: "y", tags: ["Small two"] },
     ];
-    // e is tied to the climbers, so Tiny keeps only d.
-    const circles = findCircles(pair, [
-      { source: "e", target: "a", weight: 1 },
-      { source: "e", target: "b", weight: 1 },
-    ]);
-    expect(circles.map((c) => [c.name, [...c.memberIds].sort()])).toEqual([
-      ["Climbing", ["a", "b", "e"]],
-      [null, ["c", "d"]],
+    // a and b sit in their smaller circles, so Big keeps only c.
+    const circles = findCircles(pair, []);
+    expect(
+      circles.map((c) => [c.kind, c.name, [...c.memberIds].sort()]),
+    ).toEqual([
+      ["circle", "Small one", ["a", "x"]],
+      ["circle", "Small two", ["b", "y"]],
+      ["alone", null, ["c"]],
     ]);
   });
 

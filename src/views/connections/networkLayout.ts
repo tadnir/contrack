@@ -2,7 +2,7 @@
  * The Connections page's layout. People are grouped into circles by what the
  * address book says about them: each label (tag) and each company that two
  * or more people share is a circle with that name. Someone with several sits
- * in the one they have the most ties in. The ties (shared chats, messages)
+ * in the smallest, the most specific. The ties (shared chats, messages)
  * only draw the lines and order each circle, the most tied in the middle;
  * they never make a circle. Each circle is a disc of its members, the discs
  * sit around the person in the middle, the biggest nearest, and the people
@@ -53,8 +53,8 @@ interface Candidate {
  * The circles of a network: one for each label and each company that at
  * least `MIN_CIRCLE` people share, biggest first, then the people with
  * neither as "alone", the most tied first. A person with several sits in the
- * one holding the most of their ties; on a tie a label before a company, then
- * the smaller (more specific) one, then by name.
+ * smallest (the most specific); between two of a size, the one holding the
+ * most of their ties, then a label before a company, then by name.
  */
 export function findCircles(
   nodes: LayoutNode[],
@@ -120,9 +120,9 @@ export function findCircles(
       };
       const [best] = [...options].sort(
         (a, b) =>
+          a.members.size - b.members.size ||
           tiesIn(b) - tiesIn(a) ||
           a.rank - b.rank ||
-          a.members.size - b.members.size ||
           a.key.localeCompare(b.key),
       );
       seats.set(best.key, [...(seats.get(best.key) ?? []), id]);
