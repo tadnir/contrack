@@ -107,6 +107,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- With "Google Contacts wins" on, a Google card that matches a suggested (ghost) contact now makes it a real contact. Before, the person kept the card's details but stayed hidden from the contact list and the Connections graph.
 - Undoing a merge clears the AI answers and briefings cached while the two
   contacts were one.
 - Undoing a merge moves a row back to the other contact after the kept

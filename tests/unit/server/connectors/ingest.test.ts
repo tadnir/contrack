@@ -374,6 +374,22 @@ describe("connectors ingestStream", () => {
       ).toEqual({ name: "Miriam Levi", company: "Acme" });
     });
 
+    it("makes a suggested (ghost) contact the card matches a real contact", async () => {
+      const ghostId = addContact("sam", "isGhost", 1);
+      addEmail(ghostId, "sam@stranger.example");
+
+      await ingest(
+        [card("people/sam", "Sam Stranger", "sam@stranger.example")],
+        wins,
+      );
+
+      expect(
+        sqlite
+          .prepare("SELECT name, isGhost FROM contacts WHERE id = ?")
+          .get(ghostId),
+      ).toEqual({ name: "Sam Stranger", isGhost: 0 });
+    });
+
     it("writes a contact that survived a merge with one the sync created", async () => {
       await ingest([card("people/dup", "Sam Dup", "sam@dup.example")], wins);
       const mainId = addContact("Samantha");
