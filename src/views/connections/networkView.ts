@@ -115,3 +115,41 @@ export function between(a: Camera, b: Camera, t: number): Camera {
     zoom,
   };
 }
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * The camera for a two-finger pinch. The fingers started at `a0, b0` with
+ * the camera `start` and are now at `a1, b1` (px from the page's top left).
+ * The zoom follows the spread of the fingers, and the picture point that was
+ * between them at the start stays between them, so the pinch also pans.
+ */
+export function pinchCamera(
+  start: Camera,
+  box: Box,
+  size: Size,
+  a0: Point,
+  b0: Point,
+  a1: Point,
+  b1: Point,
+): Camera {
+  const spread0 = Math.max(1, Math.hypot(b0.x - a0.x, b0.y - a0.y));
+  const spread1 = Math.max(1, Math.hypot(b1.x - a1.x, b1.y - a1.y));
+  const m0 = { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 };
+  const m1 = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 };
+  const vb = viewBoxOf(start, box, size);
+  const s = scaleOf(start, box, size);
+  const wx = vb.x + m0.x / s;
+  const wy = vb.y + m0.y / s;
+  const zoom = clampZoom(start.zoom * (spread1 / spread0));
+  const s2 = fitScale(box, size) * zoom;
+  const free = size.width - size.right;
+  return {
+    cx: wx - m1.x / s2 + free / 2 / s2,
+    cy: wy - m1.y / s2 + size.height / 2 / s2,
+    zoom,
+  };
+}
