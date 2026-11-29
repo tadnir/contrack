@@ -315,7 +315,7 @@ export const GoogleFormModal: React.FC<GoogleFormModalProps> = ({
             {syncContacts && (
               <SwitchTile
                 title="Google Contacts wins"
-                description="A contact linked to one card of this account takes the card's name and details on every sync, even after a merge or an edit here"
+                description="A contact linked to one card of this account takes the card's name, details and labels on every sync, even after a merge or an edit here"
                 checked={contactsWin}
                 onChange={setContactsWin}
               />
