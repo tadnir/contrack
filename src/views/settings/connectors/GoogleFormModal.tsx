@@ -50,6 +50,7 @@ export const GoogleFormModal: React.FC<GoogleFormModalProps> = ({
 
   const [name, setName] = useState("");
   const [syncContacts, setSyncContacts] = useState(true);
+  const [contactsWin, setContactsWin] = useState(false);
   const [syncEmail, setSyncEmail] = useState(true);
   const [syncCalendar, setSyncCalendar] = useState(true);
   const [summaries, setSummaries] = useState(false);
@@ -68,6 +69,7 @@ export const GoogleFormModal: React.FC<GoogleFormModalProps> = ({
       setIntervalMinutes(connector.intervalMinutes ?? 30);
       const cfg = (connector.config ?? {}) as Record<string, unknown>;
       setSyncContacts(cfg.syncContacts !== false);
+      setContactsWin(cfg.contactsWin === true);
       setSyncEmail(cfg.syncEmail !== false);
       setSyncCalendar(cfg.syncCalendar !== false);
       setSummaries(Boolean(cfg.summaries));
@@ -118,6 +120,7 @@ export const GoogleFormModal: React.FC<GoogleFormModalProps> = ({
         config: {
           ...(connector.config as Record<string, unknown>),
           syncContacts,
+          contactsWin,
           syncEmail,
           syncCalendar,
           summaries,
@@ -308,6 +311,15 @@ export const GoogleFormModal: React.FC<GoogleFormModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {syncContacts && (
+              <SwitchTile
+                title="Google Contacts wins"
+                description="A contact linked to one card of this account takes the card's name and details on every sync, even after a merge or an edit here"
+                checked={contactsWin}
+                onChange={setContactsWin}
+              />
+            )}
 
             <SwitchTile
               title="AI message summaries"

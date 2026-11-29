@@ -44,6 +44,12 @@ import type {
 
 export const googleConfigSchema = z.object({
   syncContacts: z.boolean().default(true),
+  /**
+   * Google Contacts is the source of truth: a contact whose only card is one
+   * of this account's takes that card's details on every sync, even one the
+   * sync only matched by an address or one that took in another by a merge.
+   */
+  contactsWin: z.boolean().default(false),
   syncEmail: z.boolean().default(true),
   syncCalendar: z.boolean().default(true),
   summaries: z.boolean().default(false),
@@ -126,6 +132,8 @@ export interface GoogleCursor {
   contactsSyncToken?: string;
   /** The `personFields` that `contactsSyncToken` was made with. */
   contactsFields?: string;
+  /** The contactsWin setting the sync token was taken under. */
+  contactsWin?: boolean;
   calendarSyncToken?: string;
   /** When the calendar window was last listed in full. */
   calendarListedAt?: string;
@@ -370,7 +378,11 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
     // A stage that is off forgets its place, so turning it on again is a
     // first sync from the lookback date.
     let contactsSyncToken =
-      config.syncContacts !== false && cursor.contactsFields === PERSON_FIELDS
+      config.syncContacts !== false &&
+      cursor.contactsFields === PERSON_FIELDS &&
+      // Turning contactsWin on or off pulls every card again, so contacts
+      // the sync only filled in take the cards' details at once.
+      Boolean(cursor.contactsWin) === Boolean(config.contactsWin)
         ? cursor.contactsSyncToken
         : undefined;
     const calendarOn = config.syncCalendar !== false;
@@ -1162,6 +1174,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
     return {
       contactsSyncToken,
       contactsFields: PERSON_FIELDS,
+      contactsWin: Boolean(config.contactsWin),
       calendarSyncToken,
       calendarListedAt,
       gmailHistoryId,

@@ -122,6 +122,7 @@ function mockGmail(users: { history?: Mock; list?: Mock; getProfile?: Mock }) {
 type SyncContext = Parameters<typeof googleAdapter.sync>[0];
 const CONFIG: SyncContext["config"] = {
   syncContacts: false,
+  contactsWin: false,
   syncEmail: false,
   syncCalendar: false,
   summaries: false,
@@ -608,6 +609,7 @@ describe("Google Workspace connector", () => {
       expect(cursor).toEqual({
         contactsSyncToken: "contacts-sync-token-v1",
         contactsFields: PERSON_FIELDS,
+        contactsWin: false,
         calendarSyncToken: "calendar-sync-token-v1",
         calendarListedAt: expect.any(String),
         gmailHistoryId: "history-9999",
@@ -679,6 +681,29 @@ describe("Google Workspace connector", () => {
       expect(events.filter((e) => e.kind === "contact")).toHaveLength(1);
       expect(cursor).toMatchObject({ contactsSyncToken: "fresh-token" });
       expect(list).toHaveBeenCalledTimes(2);
+    });
+
+    it("pulls every card again when contactsWin changes, and keeps the token while it stays", async () => {
+      const list = mockPeople({ connections: [], nextSyncToken: "t2" });
+      const { cursor } = await run(
+        { syncContacts: true, contactsWin: true },
+        { contactsSyncToken: "t1", contactsFields: PERSON_FIELDS },
+      );
+      expect(list.mock.calls[0][0]).not.toHaveProperty("syncToken");
+      expect(cursor).toMatchObject({
+        contactsSyncToken: "t2",
+        contactsWin: true,
+      });
+
+      await run(
+        { syncContacts: true, contactsWin: true },
+        {
+          contactsSyncToken: "t2",
+          contactsFields: PERSON_FIELDS,
+          contactsWin: true,
+        },
+      );
+      expect(list.mock.calls[1][0]).toMatchObject({ syncToken: "t2" });
     });
 
     it("reports a person Google deleted, keeps one with an address but no name, and drops a token made for older fields", async () => {
