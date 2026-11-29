@@ -351,6 +351,94 @@ describe("connectors ingestStream", () => {
     ]);
   });
 
+  describe("with contactsWin", () => {
+    const wins = { config: { contactsWin: true } };
+
+    it("writes a contact the card only matched by an address", async () => {
+      const momId = addContact("Mom", "company", "Home");
+      addEmail(momId, "shared@family.example");
+
+      await ingest(
+        [
+          card("people/mom", "Miriam Levi", "shared@family.example", {
+            company: "Acme",
+          }),
+        ],
+        wins,
+      );
+
+      expect(
+        sqlite
+          .prepare("SELECT name, company FROM contacts WHERE id = ?")
+          .get(momId),
+      ).toEqual({ name: "Miriam Levi", company: "Acme" });
+    });
+
+    it("writes a contact that survived a merge with one the sync created", async () => {
+      await ingest([card("people/dup", "Sam Dup", "sam@dup.example")], wins);
+      const mainId = addContact("Samantha");
+      mergeContacts(scope, mainId, linked("people/dup"), "test-merge");
+
+      await ingest(
+        [card("people/dup", "Sam Renamed", "sam@dup.example")],
+        wins,
+      );
+
+      expect(column("SELECT name FROM contacts WHERE id = ?", mainId)).toEqual([
+        "Sam Renamed",
+      ]);
+    });
+
+    it("writes again once the other card on the contact is deleted", async () => {
+      await ingest([
+        card("people/a", "Sam A", "sam@a.example"),
+        card("people/b", "Sam B", "sam@b.example"),
+      ]);
+      const mainId = linked("people/a");
+      mergeContacts(scope, mainId, linked("people/b"), "test-merge");
+
+      await ingest([card("people/b", "Sam From B", "sam@b.example")], wins);
+      expect(column("SELECT name FROM contacts WHERE id = ?", mainId)).toEqual([
+        "Sam A",
+      ]);
+
+      await ingest(
+        [
+          { kind: "contact_deleted", externalId: "people/a" },
+          card("people/b", "Sam From B", "sam@b.example"),
+        ],
+        wins,
+      );
+      expect(column("SELECT name FROM contacts WHERE id = ?", mainId)).toEqual([
+        "Sam From B",
+      ]);
+      expect(
+        sqlite
+          .prepare("SELECT deletedAt FROM contacts WHERE id = ?")
+          .pluck()
+          .get(mainId),
+      ).toBeNull();
+    });
+
+    it("still only unlinks a matched contact when Google deletes its card", async () => {
+      await ingest(
+        [card("people/alice", "Alice G", "alice@example.com")],
+        wins,
+      );
+
+      await ingest(
+        [{ kind: "contact_deleted", externalId: "people/alice" }],
+        wins,
+      );
+
+      expect(
+        sqlite
+          .prepare("SELECT name, deletedAt FROM contacts WHERE id = ?")
+          .get(contactId),
+      ).toEqual({ name: "Alice G", deletedAt: null });
+    });
+  });
+
   it("fills a photo over the drawn default avatar, and keeps a real one", () => {
     const photo = "/uploads/u/x/avatars/remote-abc.jpg";
     const local = (avatarUrl: string) =>

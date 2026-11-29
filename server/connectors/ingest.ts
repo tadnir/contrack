@@ -474,6 +474,23 @@ export async function ingestStream(
   }
 
   /**
+   * Whether the card writes the contact because the owner made the source
+   * the truth (a Google connector's `contactsWin`): it is the contact's only
+   * card. Two cards on one contact still only fill it in, so neither writes
+   * over the other.
+   */
+  function sourceWins(contactId: string, externalId: string): boolean {
+    if (connector.config.contactsWin !== true) return false;
+    return !sqlite
+      .prepare(
+        `SELECT 1 FROM connector_links
+         WHERE ownerId = ? AND kind = 'contact' AND localId = ?
+           AND NOT (connectorId = ? AND externalId = ?)`,
+      )
+      .get(scope.ownerId, contactId, connector.id, externalId);
+  }
+
+  /**
    * The contact a card with no link already made: a connector removed and
    * added back finds its old contacts by their source rows, and a card that
    * Contrack uploaded carries the contact's id as its UID, when the run
@@ -687,7 +704,10 @@ export async function ingestStream(
   ): void {
     try {
       if (placeholderUrl) restoreDrawnAvatar(contactId, placeholderUrl);
-      if (madeBySync(contactId, externalId)) {
+      if (
+        madeBySync(contactId, externalId) ||
+        sourceWins(contactId, externalId)
+      ) {
         contactService.updateContact(
           scope,
           contactId,
