@@ -45,7 +45,10 @@ describe("findCircles", () => {
     // f2 is tied to the whole family, but Book club (f2, x1) is smaller.
     const both = nodes.map((n) =>
       n.id === "f2" || n.id === "x1"
-        ? { ...n, tags: [...(n.tags ?? []), "Book club"] }
+        ? {
+            ...n,
+            tags: [...((n as { tags?: string[] }).tags ?? []), "Book club"],
+          }
         : n,
     );
     const circles = findCircles(both, edges);
