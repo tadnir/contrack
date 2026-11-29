@@ -70,8 +70,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   card lists its closest ties.
 - The Connections page groups people into circles by your address book: each
   label (contact tag) and each company that two or more people share is a
-  circle with that name, and someone with several sits in the one holding
-  most of their ties. Shared chats and messages only draw the lines and put
+  circle with that name, and someone with several sits in the smallest, the
+  most specific one. Shared chats and messages only draw the lines and put
   the most tied in the middle. The people with no label or shared company
   ring the circles as "No label yet". A click on a contact lights up its ties
   and shows a card to open it; pointing at one only names it, so the picture
