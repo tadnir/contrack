@@ -450,6 +450,33 @@ describe("connectors ingestStream", () => {
       expect(tags()).toEqual([]);
     });
 
+    it("clears the company and title when the card has none", async () => {
+      await ingest(
+        [
+          card("people/dan", "Dan Ray", "dan@example.com", {
+            company: "Acme",
+            role: "CTO",
+          }),
+        ],
+        wins,
+      );
+      const danId = linked("people/dan");
+      await ingest(
+        [
+          card("people/dan", "Dan Ray", "dan@example.com", {
+            company: null,
+            role: null,
+          }),
+        ],
+        wins,
+      );
+      expect(
+        sqlite
+          .prepare("SELECT company, role FROM contacts WHERE id = ?")
+          .get(danId),
+      ).toEqual({ company: null, role: null });
+    });
+
     it("still only unlinks a matched contact when Google deletes its card", async () => {
       await ingest(
         [card("people/alice", "Alice G", "alice@example.com")],

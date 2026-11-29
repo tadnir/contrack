@@ -725,7 +725,11 @@ describe("Google Workspace connector", () => {
       expect(first.events).toContainEqual(
         expect.objectContaining({
           kind: "contact",
-          contact: expect.objectContaining({ tags: [] }),
+          contact: expect.objectContaining({
+            tags: [],
+            company: null,
+            role: null,
+          }),
         }),
       );
 

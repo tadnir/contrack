@@ -575,8 +575,10 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
                 ...(primaryName ? { name: primaryName } : {}),
                 emails,
                 phones,
-                company: org?.name || undefined,
-                role: org?.title || undefined,
+                // When Google wins, a card with no company or title clears
+                // the contact's (null clears, undefined leaves it).
+                company: org?.name || (contactsWin ? null : undefined),
+                role: org?.title || (contactsWin ? null : undefined),
                 birthday: birthdayText(primary(person.birthdays)),
                 about: primary(person.biographies)?.value?.trim() || undefined,
                 // The first link labeled as a home page or with no label.

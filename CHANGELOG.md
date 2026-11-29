@@ -29,7 +29,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sync matched by an address or one that took in another by a merge.
   Its labels are then the contact's tags: a label renamed or removed in
   Google goes from the contact, and renaming a label or changing its members
-  pulls every card again.
+  pulls every card again. A card with no company or title clears the
+  contact's too.
 - A WhatsApp connector logs the days you messaged each contact in a direct
   chat, from a whatsapp-mcp server you run. It reads per-day message counts
   only, never message text.
