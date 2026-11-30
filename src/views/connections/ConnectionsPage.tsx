@@ -577,7 +577,10 @@ export const ConnectionsPage = () => {
             const base =
               e.kind === "connection"
                 ? 2.5
-                : Math.min(5, 1 + Math.log2(e.weight));
+                : e.weight < 1
+                  ? // A tie only from big groups: thinner than a full one.
+                    0.5 + 0.5 * e.weight
+                  : Math.min(5, 1 + Math.log2(e.weight));
             return (
               <path
                 key={e.id}

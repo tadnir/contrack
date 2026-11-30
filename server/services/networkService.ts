@@ -31,11 +31,24 @@ import type {
 } from "../../shared/contracts/network.ts";
 
 /**
- * The most people a group may have for its members to count as tied. A big
- * group, such as a building's or a class's, says little about who knows whom,
- * and would draw a line between every pair in it.
+ * The most people a group may have for its members to count as tied. A huge
+ * group, such as a neighbourhood's or a community's, says little about who
+ * knows whom, and would draw a line between every pair in it.
  */
-export const MAX_GROUP_MEMBERS = 30;
+export const MAX_GROUP_MEMBERS = 100;
+
+/**
+ * The most people a group may have for a tie from it to count in full. A
+ * bigger group still ties its members, but more weakly: a group of
+ * `FULL_TIE_MEMBERS * 4` people counts a quarter, so a few close groups weigh
+ * more than one big one.
+ */
+export const FULL_TIE_MEMBERS = 15;
+
+/** What one shared group adds to a tie's weight. */
+export function groupTieWeight(memberCount: number): number {
+  return memberCount <= FULL_TIE_MEMBERS ? 1 : FULL_TIE_MEMBERS / memberCount;
+}
 
 /** Group names an edge's label lists before "and N more". */
 const LABEL_GROUPS = 2;
@@ -259,19 +272,20 @@ export const networkService = {
     // Pairs of contacts in the same small group, with the groups they share.
     const groupRows = sqlite
       .prepare(
-        `SELECT externalId, name, contactIds FROM chat_groups
+        `SELECT externalId, name, memberCount, contactIds FROM chat_groups
           WHERE ownerId = ? AND memberCount <= ?
           ORDER BY name`,
       )
       .all(scope.ownerId, MAX_GROUP_MEMBERS) as Array<{
       externalId: string;
       name: string | null;
+      memberCount: number;
       contactIds: string;
     }>;
     const groups: Network["groups"] = [];
     const groupPairs = new Map<
       string,
-      { source: string; target: string; names: string[] }
+      { source: string; target: string; names: string[]; weight: number }
     >();
     for (const g of groupRows) {
       let members: string[];
@@ -293,8 +307,10 @@ export const networkService = {
             source: members[i],
             target: members[j],
             names: [],
+            weight: 0,
           };
           pair.names.push(g.name || "a group");
+          pair.weight += groupTieWeight(g.memberCount);
           groupPairs.set(key, pair);
         }
       }
@@ -308,7 +324,8 @@ export const networkService = {
         target: pair.target,
         kind: "group",
         label: more > 0 ? `${shown} and ${more} more` : shown,
-        weight: pair.names.length,
+        // Rounded, so the sum of a few fractions reads cleanly.
+        weight: Math.round(pair.weight * 100) / 100,
       });
     }
 
