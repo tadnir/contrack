@@ -62,6 +62,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Connections: WhatsApp groups of up to 100 people now tie their members (was 30). A tie from a group bigger than 15 counts less the bigger the group (15 / members), and a tie only from big groups draws thinner.
 - The Connections page spans the whole window, as the map does. A floating
   panel finds people by name, company or tag and holds the filters; an
   insights panel on the right lists the circles, the top tags and the people,

@@ -202,6 +202,26 @@ describe("the network", () => {
     });
   });
 
+  it("ties contacts in a group of up to 100 more weakly the bigger it is", () => {
+    const a = addContact("Ana");
+    const b = addContact("Ben");
+    const c = addContact("Cal");
+    const d = addContact("Dov");
+    addGroup("Alumni", 60, [a, b, c]);
+    addGroup("Team", 15, [a, b]);
+    addGroup("Town", 101, [c, d]);
+
+    const net = networkService.getNetwork(scope, 1);
+    const byPair = Object.fromEntries(
+      net.edges.map((e) => [[e.source, e.target].sort().join("+"), e.weight]),
+    );
+    expect(byPair).toEqual({
+      [[a, b].sort().join("+")]: 1.25,
+      [[a, c].sort().join("+")]: 0.25,
+      [[b, c].sort().join("+")]: 0.25,
+    });
+  });
+
   it("draws a group tie of a merged or trashed contact right", () => {
     const keep = addContact("Kim");
     const dupe = addContact("Kim (old)");
