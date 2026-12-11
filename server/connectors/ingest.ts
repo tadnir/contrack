@@ -474,6 +474,29 @@ export async function ingestStream(
   }
 
   /**
+   * The card `externalId` is gone from the source. To the trash, where the
+   * owner can bring it back. A contact the sync only linked stays, and only
+   * the link goes.
+   */
+  function contactDeleted(externalId: string) {
+    const link = contactLink(externalId);
+    if (!link) return;
+    if (link.localId && madeBySync(link.localId, externalId)) {
+      try {
+        contactService.deleteContact(scope, link.localId);
+      } catch {
+        // Already gone.
+      }
+    }
+    sqlite
+      .prepare(
+        `DELETE FROM connector_links
+         WHERE connectorId = ? AND ownerId = ? AND kind = 'contact' AND externalId = ?`,
+      )
+      .run(connector.id, scope.ownerId, externalId);
+  }
+
+  /**
    * Whether the card writes the contact because the owner made the source
    * the truth (a Google connector's `contactsWin`): it is the contact's only
    * card. Two cards on one contact still only fill it in, so neither writes
@@ -762,24 +785,30 @@ export async function ingestStream(
       return;
     }
 
-    if (event.kind === "contact_deleted") {
-      const link = contactLink(event.externalId);
-      if (!link) return;
-      // To the trash, where the owner can bring it back. A contact the sync
-      // only linked stays, and only the link goes.
-      if (link.localId && madeBySync(link.localId, event.externalId)) {
-        try {
-          contactService.deleteContact(scope, link.localId);
-        } catch {
-          // Already gone.
-        }
-      }
-      sqlite
+    if (event.kind === "contacts_listed") {
+      // An empty list is more likely a bad answer than an empty address book.
+      if (event.externalIds.length === 0) return;
+      const gone = sqlite
         .prepare(
-          `DELETE FROM connector_links
-           WHERE connectorId = ? AND ownerId = ? AND kind = 'contact' AND externalId = ?`,
+          `SELECT externalId FROM connector_links
+           WHERE connectorId = ? AND ownerId = ? AND kind = 'contact'
+             AND substr(externalId, 1, length(?)) = ?
+             AND externalId NOT IN (SELECT value FROM json_each(?))`,
         )
-        .run(connector.id, scope.ownerId, event.externalId);
+        .pluck()
+        .all(
+          connector.id,
+          scope.ownerId,
+          event.prefix,
+          event.prefix,
+          JSON.stringify(event.externalIds),
+        ) as string[];
+      for (const externalId of gone) contactDeleted(externalId);
+      return;
+    }
+
+    if (event.kind === "contact_deleted") {
+      contactDeleted(event.externalId);
       return;
     }
 
