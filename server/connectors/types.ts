@@ -37,6 +37,16 @@ export type SyncEvent =
       externalId: string;
     }
   | {
+      /**
+       * Every card the source has, from a full pull and not a delta. A full
+       * pull names no deletions, so ingest treats a linked card whose id
+       * starts with `prefix` and is not in `externalIds` as deleted.
+       */
+      kind: "contacts_listed";
+      prefix: string;
+      externalIds: string[];
+    }
+  | {
       kind: "interaction";
       externalId: string;
       /**

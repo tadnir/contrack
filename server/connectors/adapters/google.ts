@@ -465,6 +465,8 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
           await labelNames();
           if (cursor.labelsKey !== labelsKey) contactsSyncToken = undefined;
         }
+        let usedSyncToken = false;
+        const listed: string[] = [];
         do {
           signal.throwIfAborted();
           const params: PeopleConnectionsQuery = {
@@ -476,6 +478,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
 
           if (contactsSyncToken) {
             params.syncToken = contactsSyncToken;
+            usedSyncToken = true;
             params.requestSyncToken = true;
           } else {
             params.requestSyncToken = true;
@@ -491,6 +494,8 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
             if (contactsSyncToken && syncTokenExpired(err)) {
               // Sync token expired: reset and perform full pull
               contactsSyncToken = undefined;
+              usedSyncToken = false;
+              listed.length = 0;
               delete params.syncToken;
               delete params.pageToken;
               res = await people.people.connections.list(
@@ -513,6 +518,7 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
               };
               continue;
             }
+            listed.push(person.resourceName);
             const primaryName =
               person.names?.find((n) => n.metadata?.primary)?.displayName ||
               person.names?.[0]?.displayName;
@@ -611,6 +617,14 @@ export const googleAdapter: ConnectorAdapter<GoogleConfig, GoogleSecret> = {
           }
         } while (pageToken);
 
+        // A full pull lists every card, so a card it left out is gone.
+        if (!usedSyncToken) {
+          yield {
+            kind: "contacts_listed",
+            prefix: "people/",
+            externalIds: listed,
+          };
+        }
         if (nextSyncToken) {
           contactsSyncToken = nextSyncToken;
         }

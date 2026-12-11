@@ -108,6 +108,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A Google contact deleted while a sync pulls every card again, as it does
+  after a label changes, now goes to the trash too. Before, it stayed, because
+  a full pull names no deletions.
 - On a touch screen, two fingers pinch to zoom the Connections picture, and
   one finger drags it, also from a contact.
 - With "Google Contacts wins" on, a Google card that matches a suggested (ghost) contact now makes it a real contact. Before, the person kept the card's details but stayed hidden from the contact list and the Connections graph.

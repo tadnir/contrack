@@ -626,6 +626,8 @@ describe("Google Workspace connector", () => {
         ]),
       ).toEqual([
         ["contact", ["Bob Builder", "Builder Corp"]],
+        // A full pull: the cards it lists are all the cards there are.
+        ["contacts_listed", null],
         [
           "interaction",
           [
@@ -875,6 +877,11 @@ describe("Google Workspace connector", () => {
             ],
             tags: ["Friends", "Book club"],
           },
+        },
+        {
+          kind: "contacts_listed",
+          prefix: "people/",
+          externalIds: ["people/c1"],
         },
       ]);
     });

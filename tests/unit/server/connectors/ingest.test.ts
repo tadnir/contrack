@@ -436,6 +436,52 @@ describe("connectors ingestStream", () => {
       ).toBeNull();
     });
 
+    it("trashes a linked card that a full pull no longer lists", async () => {
+      await ingest([
+        card("people/keep", "Kept", "kept@example.com"),
+        card("people/gone", "Gone", "gone@example.com"),
+      ]);
+      const goneId = linked("people/gone");
+      const keptId = linked("people/keep");
+
+      await ingest([
+        card("people/keep", "Kept", "kept@example.com"),
+        {
+          kind: "contacts_listed",
+          prefix: "people/",
+          externalIds: ["people/keep"],
+        },
+      ]);
+
+      const deletedAt = (id: string) =>
+        sqlite
+          .prepare("SELECT deletedAt FROM contacts WHERE id = ?")
+          .pluck()
+          .get(id);
+      expect(deletedAt(goneId)).not.toBeNull();
+      expect(deletedAt(keptId)).toBeNull();
+      expect(
+        column(
+          "SELECT externalId FROM connector_links WHERE connectorId = ? AND kind = 'contact' ORDER BY externalId",
+          connectorId,
+        ),
+      ).toEqual(["people/keep"]);
+    });
+
+    it("ignores an empty full listing", async () => {
+      await ingest([card("people/a", "Sam A", "sam@a.example")]);
+      const id = linked("people/a");
+      await ingest([
+        { kind: "contacts_listed", prefix: "people/", externalIds: [] },
+      ]);
+      expect(
+        sqlite
+          .prepare("SELECT deletedAt FROM contacts WHERE id = ?")
+          .pluck()
+          .get(id),
+      ).toBeNull();
+    });
+
     it("makes the card's labels the contact's tags, so a renamed or removed label goes", async () => {
       await ingest(
         [
